@@ -52,6 +52,6 @@ def test_notes_panel_stays_open_and_keeps_its_text(window, fg):
     window.notes_button.click()  # its button closes it
     spin(0.1)
     assert not any(p.isVisible() for p in window.findChildren(fg.NotesPanel) if not fg.sip.isdeleted(p))
-    assert window.settings.get("notes") == "buy milk"
+    assert fg.Settings(window.settings.path).get("notes") == "buy milk"  # on disk: still there after a restart
     window.notes_button.click()  # and it opens with the saved text
     assert window.findChild(fg.NotesPanel).edit.toPlainText() == "buy milk"

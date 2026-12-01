@@ -34,3 +34,24 @@ def test_vpn_panel_stays_until_the_shield_is_clicked_again(window, fg):
     QTest.keyClick(panel, fg.Qt.Key.Key_Escape)
     spin(0.1)
     assert not any(p.isVisible() for p in window.findChildren(fg.VpnPanel) if not fg.sip.isdeleted(p))
+
+
+def test_notes_panel_stays_open_and_keeps_its_text(window, fg):
+    window.show()
+    assert window.notes_button.x() < window.vpn_button.x()  # just left of the VPN shield
+    window.notes_button.click()
+    panel = window.findChild(fg.NotesPanel)
+    assert panel is not None and panel.isVisible() and not panel.isWindow()
+    QTest.keyClicks(panel.edit, "buy milk")
+    other = fg.QWidget(None)  # focus moves away: it stays
+    other.show()
+    other.activateWindow()
+    spin(0.3)
+    assert panel.isVisible()
+    other.close()
+    window.notes_button.click()  # its button closes it
+    spin(0.1)
+    assert not any(p.isVisible() for p in window.findChildren(fg.NotesPanel) if not fg.sip.isdeleted(p))
+    assert window.settings.get("notes") == "buy milk"
+    window.notes_button.click()  # and it opens with the saved text
+    assert window.findChild(fg.NotesPanel).edit.toPlainText() == "buy milk"

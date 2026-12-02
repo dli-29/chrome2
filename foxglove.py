@@ -2109,6 +2109,7 @@ class Settings(QObject):
         "ntp_theme": "",                   # "" (default) or a NTP_COLORS key
         "privacy_screen": True,            # grey out the windows while Chrome 2 isn't the active app
         "memory_saver": True,              # discard background tabs left unused (BrowserWindow._sleep_tabs)
+        "notes": "",                       # the notes panel's text
     }
 
     def __init__(self, path: Path):
@@ -10429,6 +10430,20 @@ def vpn_endpoint(cfg: dict, probe: bool = True) -> VpnEndpoint | None:
     return None
 
 
+class NotesPanel(Panel):
+    """A notepad, saved as you type; like the VPN panel it stays open until its button is clicked again."""
+
+    def __init__(self, win: "BrowserWindow"):
+        super().__init__(win, pinned=True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.addWidget(tone_label("Notes", "title"))
+        self.edit = QPlainTextEdit(win.settings.get("notes"))
+        self.edit.setMinimumSize(320, 280)
+        self.edit.textChanged.connect(lambda: win.settings.set("notes", self.edit.toPlainText()))
+        layout.addWidget(self.edit)
+
+
 class VpnPanel(Panel):
     """Choose how Chrome 2 connects: directly, through Tor, Cloudflare WARP or your own proxy server."""
 
@@ -10662,6 +10677,7 @@ AUTOFILL_MATCH = ("// ==UserScript==\n// @match http://*/*\n// @match https://*/
 AUTOFILL_POKE = "⁣chrome2-autofill:"  # + a per-run token + the frame's address
 
 ICONS.update({
+    "notes": '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
     "key": '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M17 6l3 3M14.5 8.5l2.5 2.5"/>',
     "card": '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6 15h4"/>',
     "place": '<path d="M19.5 10c0 6-7.5 12-7.5 12s-7.5-6-7.5-12a7.5 7.5 0 0 1 15 0z"/><circle cx="12" cy="10" r="2.6"/>',
@@ -15821,6 +15837,9 @@ class BrowserWindow(QMainWindow):
         self.split_button.setMenu(split_menu)
         self.split_button.hide()
         layout.addWidget(self.split_button)
+        self.notes_button = tool_button(icon("notes", P.TEXT_2), "Notes")
+        self.notes_button.clicked.connect(lambda *_: self.toggle_notes_panel())
+        layout.addWidget(self.notes_button)
         self.vpn_button = tool_button(icon("shield", P.TEXT_2), "VPN / Proxy")
         self.vpn_button.clicked.connect(lambda *_: self.show_vpn_panel(toggle=True))
         layout.addWidget(self.vpn_button)
@@ -17830,6 +17849,13 @@ class BrowserWindow(QMainWindow):
         else:
             self.vpn_button.setIcon(icon("shield", P.TEXT_2))
             self.vpn_button.setToolTip("VPN off - click to set one up")
+
+    def toggle_notes_panel(self) -> None:
+        panel = self.findChild(NotesPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+        if panel is not None and not sip.isdeleted(panel) and panel.isVisible():
+            panel.close()
+        else:
+            NotesPanel(self).popup_at(self.notes_button)
 
     def show_vpn_panel(self, toggle: bool = False) -> None:
         panel = self.findChild(VpnPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)

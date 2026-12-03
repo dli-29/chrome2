@@ -18559,6 +18559,10 @@ def main(argv: list[str] | None = None) -> int:
     if vpn is not None and not any(f.startswith("--force-webrtc-ip-handling-policy") for f in flags):
         # Without this, video-call code (WebRTC) reveals your real IP address even through a proxy.
         flags.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+    if sys.platform == "darwin" and "--force-renderer-accessibility" not in flags:
+        # Qt's macOS accessibility code crashes (null table) on some web table cells once an app like VoiceOver,
+        # Wispr Flow or Grammarly reads the screen; web pages then stay invisible to those apps.
+        flags.append("--disable-renderer-accessibility")
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(flags)
 
     register_url_schemes()

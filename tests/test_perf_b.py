@@ -4,6 +4,7 @@ the history visit, the address bar, the throbber and tabs.onUpdated - while real
 from __future__ import annotations
 
 import inspect
+import os
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -216,8 +217,16 @@ def test_only_the_restore_signature_counts_from_loading_changed(fg, window, monk
     assert calls == []
 
 
-def test_mac_turns_off_web_accessibility_tree(fg):
+@pytest.mark.parametrize("platform, given, added", [("darwin", "", True), ("linux", "", False),
+                                                     ("darwin", "--force-renderer-accessibility", False)])
+def test_mac_turns_off_web_accessibility_tree(fg, monkeypatch, platform, given, added):
     # Qt 6.11's macOS accessibility code dereferenced a null table for a web table cell (EXC_BAD_ACCESS in libqcocoa).
-    source = inspect.getsource(fg.main)
-    assert 'sys.platform == "darwin" and "--force-renderer-accessibility" not in flags' in source
-    assert 'flags.append("--disable-renderer-accessibility")' in source
+    class Stop(Exception): pass
+    def stop(): raise Stop
+    monkeypatch.setattr(fg.sys, "platform", platform)
+    monkeypatch.setattr(fg, "register_url_schemes", stop)  # the first step after the flags are set
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", given)
+    with pytest.raises(Stop):
+        fg.main(["foxglove.py"])
+    flags = os.environ["QTWEBENGINE_CHROMIUM_FLAGS"].split()
+    assert ("--disable-renderer-accessibility" in flags) == added

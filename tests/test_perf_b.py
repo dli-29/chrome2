@@ -214,3 +214,10 @@ def test_only_the_restore_signature_counts_from_loading_changed(fg, window, monk
     window._on_loading_changed(tab, info)
     tab.crashed = False
     assert calls == []
+
+
+def test_mac_turns_off_web_accessibility_tree(fg):
+    # Qt 6.11's macOS accessibility code dereferenced a null table for a web table cell (EXC_BAD_ACCESS in libqcocoa).
+    source = inspect.getsource(fg.main)
+    assert 'sys.platform == "darwin" and "--force-renderer-accessibility" not in flags' in source
+    assert 'flags.append("--disable-renderer-accessibility")' in source

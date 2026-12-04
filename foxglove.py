@@ -18537,6 +18537,16 @@ def install_app(home: Path | None = None) -> int:
     return 0
 
 
+def add_feature_flag(flags: list[str], switch: str, feature: str) -> None:
+    """Add *feature* to the *switch* (--enable-features / --disable-features) in *flags*, merging with one already there."""
+    for i, flag in enumerate(flags):
+        if flag.startswith(switch + "="):
+            if feature not in flag.split("=", 1)[1].split(","):
+                flags[i] = f"{flag},{feature}"
+            return
+    flags.append(f"{switch}={feature}")
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     parser = argparse.ArgumentParser(prog="foxglove.py", description=f"{APP_NAME} web browser")
@@ -18571,6 +18581,11 @@ def main(argv: list[str] | None = None) -> int:
         flags.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
     if settings_preview.get("single_process") is True and "--single-process" not in flags:
         flags.append("--single-process")  # set by the "Security software closed this tab" bar (_on_crashed)
+    if "--single-process" in flags:
+        # In one process, Chromium runs the audio and camera services on a "utility" thread that crashes on macOS
+        # once a page lists media devices; these features move them onto the browser's own threads.
+        add_feature_flag(flags, "--disable-features", "AudioServiceOutOfProcess")
+        add_feature_flag(flags, "--enable-features", "RunVideoCaptureServiceInBrowserProcess")
     if sys.platform == "darwin" and "--force-renderer-accessibility" not in flags:
         # Qt's macOS accessibility code crashes (null table) on some web table cells once an app like VoiceOver,
         # Wispr Flow or Grammarly reads the screen; web pages then stay invisible to those apps.

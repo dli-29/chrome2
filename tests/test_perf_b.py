@@ -239,14 +239,19 @@ def test_single_process_setting_reaches_chromium(fg, monkeypatch):
     data_root = fg.set_application_names()
     fg.write_json(data_root / "Profiles" / "single" / "settings.json", {"single_process": True})
     monkeypatch.setattr(fg, "register_url_schemes", stop)
-    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--enable-features=Foo")
     with pytest.raises(Stop):
         fg.main(["foxglove.py", "--profile", "single"])
-    assert "--single-process" in os.environ["QTWEBENGINE_CHROMIUM_FLAGS"].split()
+    flags = os.environ["QTWEBENGINE_CHROMIUM_FLAGS"].split()
+    assert "--single-process" in flags
+    # in one process the audio/camera services crashed the whole app on macOS (SIGTRAP on Chrome_InProcUtilityThread)
+    assert "--disable-features=AudioServiceOutOfProcess" in flags
+    assert "--enable-features=Foo,RunVideoCaptureServiceInBrowserProcess" in flags  # merged, not a second switch
     monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "")
     with pytest.raises(Stop):
         fg.main(["foxglove.py", "--profile", "multi"])
-    assert "--single-process" not in os.environ["QTWEBENGINE_CHROMIUM_FLAGS"].split()
+    flags = os.environ["QTWEBENGINE_CHROMIUM_FLAGS"].split()
+    assert "--single-process" not in flags and not any("features=" in f for f in flags)
 
 
 def test_mac_killed_tab_offers_single_process_restart(fg, window, monkeypatch):

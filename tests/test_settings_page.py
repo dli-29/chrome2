@@ -1,0 +1,153 @@
+"""The look: colour themes, the drifting backdrop and its motion, and foxglove://settings (chrome://settings)."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from PyQt6.QtCore import QUrl
+from PyQt6.QtGui import QColor
+
+from helpers import load, poll_js, run_js, run_js_async, spin, wait_until
+
+
+@pytest.fixture
+def settings_page(fg, window, harness):
+    """The real settings page on the window's profile (the harness serves a stub for foxglove://)."""
+    harness.profile.removeUrlSchemeHandler(harness.pages_handler)
+    page = fg.SettingsPage(window.settings, "", harness.profile)
+    ntp = fg.NewTabPage(window.settings, window.history, window.favicons, harness.profile)
+    harness.profile.installUrlSchemeHandler(b"foxglove", fg.InternalPages(ntp, harness.profile, page))
+    page.command.connect(window.settings_command)
+    window.resize(1280, 900)
+    yield page
+    window.settings.set("ui_theme", fg.DEFAULT_THEME)
+    window.apply_theme()
+
+
+def open_settings(window):
+    window.show_settings()
+    tab = window.current_tab()
+    wait_until(lambda: tab.url().host() == "settings", 10, "the settings tab")
+    poll_js(tab.page, "document.readyState === 'complete' && document.querySelectorAll('.theme').length === 7")
+    return tab
+
+
+def test_settings_is_a_page_in_a_tab(fg, window, settings_page):
+    tab = open_settings(window)
+    assert run_js(tab.page, "document.title") == "Settings" and tab.title() == "Settings"
+    assert window.url_bar.text() == "chrome://settings"
+    assert fg.url_from_input("chrome://settings", "") == QUrl(fg.SETTINGS_URL)
+    assert fg.url_from_input("chrome://settings/", "") == QUrl(fg.SETTINGS_URL)
+    count = window.tab_bar.count()
+    window.open_new_tab()
+    window.show_settings()  # the open one again, not another
+    assert window.tab_bar.count() == count + 1 and window.current_tab() is tab
+    names = run_js(tab.page, "[...document.querySelectorAll('.theme .name')].map((n) => n.textContent)")
+    assert names == ["Dusk", "Aurora", "Ember", "Lagoon", "Orchid", "Graphite", "Custom"]
+    assert run_js(tab.page, "document.querySelector('.theme[aria-checked=true]').dataset.theme") == "dusk"
+
+
+def test_the_page_changes_settings_and_the_window_follows(fg, window, settings_page, qapp):
+    tab = open_settings(window)
+    settings = window.settings
+    run_js(tab.page, "document.querySelector('[data-key=memory_saver]').click(); 1")
+    wait_until(lambda: settings.get("memory_saver") is False, 5, "Memory Saver off")
+    run_js(tab.page, "document.querySelector('[data-key=show_bookmarks_bar]').click(); 1")
+    wait_until(lambda: settings.get("show_bookmarks_bar") is False, 5, "the bookmarks bar setting")
+    assert not window.act_bookmarks_bar.isChecked()
+    run_js(tab.page, "const s = document.querySelector('[data-key=search_engine]'); s.value = 'DuckDuckGo';"
+                     "s.dispatchEvent(new Event('change')); 1")
+    wait_until(lambda: settings.get("search_engine") == "DuckDuckGo", 5, "the search engine")
+    # a theme: the page, the accent and the window's glow all change
+    run_js(tab.page, "document.querySelector('.theme[data-theme=ember]').click(); 1")
+    wait_until(lambda: fg.P.ACCENT == "#ffb36b", 5, "Ember's accent")
+    assert settings.get("ui_theme") == "ember"
+    assert [c.name() for c in window.backdrop.glows] == list(fg.THEMES["ember"][2])
+    assert fg.P.ACCENT in qapp.styleSheet()
+    assert poll_js(tab.page, "document.querySelector('.theme[aria-checked=true]').dataset.theme") == "ember"
+    # custom colours
+    run_js(tab.page, """document.querySelector('.theme[data-theme=custom]').click();
+const i = document.querySelector('[data-custom=accent]'); i.value = '#33aa77'; i.dispatchEvent(new Event('change')); 1""")
+    wait_until(lambda: fg.P.ACCENT == "#33aa77", 5, "the custom accent")
+    assert settings.get("ui_theme") == "custom" and settings.get("ui_custom")["accent"] == "#33aa77"
+    assert fg.P.ON_ACCENT == "#ffffff"  # (a dark accent gets light text)
+
+
+def test_buttons_open_the_windows_dialogs(fg, window, settings_page, monkeypatch):
+    opened = []
+    monkeypatch.setattr(window, "show_vpn_panel", lambda *a, **k: opened.append("vpn"))
+    monkeypatch.setattr(window, "show_autofill_settings", lambda section="": opened.append(section))
+    tab = open_settings(window)
+    run_js(tab.page, "document.querySelector('[data-command=vpn]').click();"
+                     "document.querySelector('[data-command=payments]').click(); 1")
+    wait_until(lambda: sorted(opened) == ["payments", "vpn"], 5, "the dialogs")
+
+
+def test_the_settings_api_only_answers_its_own_page(fg, window, settings_page, harness):
+    settings = window.settings
+    handle = settings_page._handle
+    for request in ({"action": "set", "key": "single_process", "value": True},  # not one the page shows
+                    {"action": "set", "key": "memory_saver", "value": "yes"},
+                    {"action": "set", "key": "search_engine", "value": "Evil"},
+                    {"action": "set", "key": "ui_theme", "value": "neon"},
+                    {"action": "set", "key": "ui_custom", "value": {"glow": ["#fff", "#000000", "#000000"], "accent": "#000000"}},
+                    {"action": "set", "key": "ui_custom", "value": {"glow": ["red"] * 3, "accent": "#000000"}},
+                    {"action": "command", "name": "quit"}, {"action": "nope"}):
+        with pytest.raises(fg.NtpError):
+            handle(request)
+    assert settings.get("single_process") is False and settings.get("search_engine") == "Google"
+    # a broken saved custom theme falls back to the default one
+    settings.set("ui_theme", "custom")
+    settings.set("ui_custom", {"glow": "x"})
+    assert fg.theme_of(settings) == fg.THEMES["dusk"][1:]
+    # other pages can't call it, the page can't without its token
+    tab = open_settings(window)
+    call = "return (await (await fetch('foxglove://settings/api', {method: 'POST', headers: {'X-NTP-Token': %s}, " \
+           "body: JSON.stringify({action: 'state'})})).json()).error || 'ok'"
+    assert run_js_async(tab.page, call % json.dumps(settings_page.token)) == "ok"
+    assert run_js_async(tab.page, call % json.dumps("guess")) == "Not allowed"
+    window.open_new_tab()
+    assert load(window.current_tab().page, "foxglove://newtab")
+    assert run_js_async(window.current_tab().page, call % json.dumps(settings_page.token)) == "Not allowed"
+
+
+def test_backdrop_glows_around_a_rounded_card(fg, window):
+    window.resize(1000, 700)
+    window.show()
+    spin(0.2)
+    backdrop = window.backdrop
+    image = window.grab().toImage()
+    base = QColor(fg.THEMES["dusk"][1])
+    top = image.pixelColor(500, 6)
+    assert abs(top.red() - base.red()) + abs(top.green() - base.green()) + abs(top.blue() - base.blue()) > 20  # a glow
+    card = window.side_split.geometry()
+    assert card.left() == 7 and window.width() - card.right() - 1 == 7  # the pages float on the backdrop
+    assert all(c.isVisible() for c in window.content.corners)
+    before = backdrop.image.copy()
+    spin(0.15)
+    backdrop._tick()
+    assert backdrop.image != before  # it drifts
+    window._set_card(False)  # a page in full screen: edge to edge
+    window.centralWidget().layout().activate()
+    assert window.side_split.geometry().left() == 0 and not any(c.isVisible() for c in window.content.corners)
+    window._set_card(True)
+
+
+def test_the_tab_pill_glides(fg, window):
+    window.open_new_tab()
+    bar = window.tab_bar
+    window.show()
+    spin(0.1)
+    bar.repaint()
+    bar.setCurrentIndex(0)
+    assert bar.pill.state() == bar.pill.State.Running and bar.property("sliding") is True
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to arrive")
+    assert bar.pill.currentValue() == bar.pill_rect(0) and bar.property("sliding") is False
+
+
+def test_toast_fades_in_and_out(fg, window):
+    toast = window.content.toast
+    toast.show_message("Hello", timeout=800)
+    assert toast.isVisible()
+    wait_until(lambda: toast.fade.opacity() == 1.0, 3, "the toast to appear")
+    wait_until(lambda: not toast.isVisible(), 3, "the toast to leave")

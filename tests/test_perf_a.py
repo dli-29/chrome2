@@ -172,12 +172,10 @@ def test_hidden_since_follows_the_tab_shown(window, server):
 
 def test_settings_switch(window, fg):
     assert window.settings.get("memory_saver") is True  # on by default, like Chrome
-    dialog = fg.SettingsDialog(window)
-    assert dialog.memory_saver.isChecked()
-    dialog.memory_saver.setChecked(False)
+    page = fg.SettingsPage(window.settings)
+    assert page.state()["values"]["memory_saver"] is True
+    page._handle({"action": "set", "key": "memory_saver", "value": False})
     assert window.settings.get("memory_saver") is False
-    dialog.close()
-    dialog.deleteLater()
 
 
 CS = """chrome.runtime.onMessage.addListener((m, s, reply) => { reply('pong ' + m); });

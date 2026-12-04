@@ -271,3 +271,19 @@ def test_mac_killed_tab_offers_single_process_restart(fg, window, monkeypatch):
     tab.crash_bar = None
     window._on_crashed(tab, status.KilledTerminationStatus, 9)
     assert "This tab crashed" in tab.crash_bar.text.text()
+
+
+def tools_actions(window) -> dict:
+    tools = next(a.menu() for a in window._build_app_menu().actions() if a.menu() and a.text() == "More Tools")
+    return {a.text(): a for a in tools.actions()}
+
+
+def test_safe_mode_can_be_turned_off(window, monkeypatch):
+    # Safe Mode weakens page isolation, so it needs a way back (More Tools › Turn Off Safe Mode)
+    restarts = []
+    monkeypatch.setattr(window, "restart_browser", lambda: restarts.append(1))
+    window.settings.set("single_process", False)
+    assert "Turn Off Safe Mode" not in tools_actions(window)
+    window.settings.set("single_process", True)
+    tools_actions(window)["Turn Off Safe Mode"].trigger()
+    assert window.settings.get("single_process") is False and restarts == [1]

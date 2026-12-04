@@ -15991,6 +15991,8 @@ class BrowserWindow(QMainWindow):
         tools.addAction(self.act_devtools)
         tools.addAction(self.act_source)
         tools.addAction(self.act_clear_data)
+        if self.settings.get("single_process") is True:  # set by _on_crashed's "Restart in Safe Mode"
+            tools.addAction("Turn Off Safe Mode", lambda: (self.settings.set("single_process", False), self.restart_browser()))
         help_menu = menu.submenu("Help")
         help_menu.addAction(self.act_shortcuts)
         help_menu.addAction(self.act_about)
@@ -16751,7 +16753,9 @@ class BrowserWindow(QMainWindow):
         if tab.crash_bar is None or sip.isdeleted(tab.crash_bar):
             if killed:
                 bar = InfoBar(icon("warning", P.WARNING), "<b>Security software on this Mac closed this tab.</b> "
-                              f"{APP_NAME} can restart in a mode it leaves alone.", "warning")
+                              f"{APP_NAME} can restart in Safe Mode, which runs pages inside {APP_NAME} itself: "
+                              "less isolated, and one bad page can close the whole app. "
+                              "Turn it off in More Tools.", "warning")
                 bar.add_button("Restart in Safe Mode", lambda: (self.settings.set("single_process", True),
                                                                 self.restart_browser()), True)
             else:

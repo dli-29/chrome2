@@ -70,6 +70,8 @@ def test_the_page_changes_settings_and_the_window_follows(fg, window, settings_p
 const i = document.querySelector('[data-custom=accent]'); i.value = '#33aa77'; i.dispatchEvent(new Event('change')); 1""")
     wait_until(lambda: fg.P.ACCENT == "#33aa77", 5, "the custom accent")
     assert settings.get("ui_theme") == "custom" and settings.get("ui_custom")["accent"] == "#33aa77"
+    assert poll_js(tab.page, "getComputedStyle(document.querySelector('.theme.custom .swatch')).getPropertyValue('--a')"
+                             ".trim() === '#33aa77'")  # the Custom tile shows the new colours
     assert fg.P.ON_ACCENT == "#ffffff"  # (a dark accent gets light text)
 
 
@@ -90,6 +92,9 @@ def test_the_settings_api_only_answers_its_own_page(fg, window, settings_page, h
                     {"action": "set", "key": "memory_saver", "value": "yes"},
                     {"action": "set", "key": "search_engine", "value": "Evil"},
                     {"action": "set", "key": "ui_theme", "value": "neon"},
+                    {"action": "set", "key": "search_engine", "value": []},  # (unhashable: refused, not a crash)
+                    {"action": "set", "key": "ui_theme", "value": {}},
+                    {"action": "set", "key": "website_appearance", "value": ["dark"]},
                     {"action": "set", "key": "ui_custom", "value": {"glow": ["#fff", "#000000", "#000000"], "accent": "#000000"}},
                     {"action": "set", "key": "ui_custom", "value": {"glow": ["red"] * 3, "accent": "#000000"}},
                     {"action": "command", "name": "quit"}, {"action": "nope"}):

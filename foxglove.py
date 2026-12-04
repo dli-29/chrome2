@@ -7096,7 +7096,7 @@ class SettingsPage(NewTabPage):
                 s.set(key, value)
             elif key == "homepage" and isinstance(value, str) and len(value) <= 4096:
                 s.set(key, value.strip())
-            elif (key == "search_engine" and value in SEARCH_ENGINES
+            elif isinstance(value, str) and (key == "search_engine" and value in SEARCH_ENGINES
                   or key == "website_appearance" and value in ("dark", "light", "system")
                   or key == "ui_theme" and (value in THEMES or value == "custom")):
                 s.set(key, value)
@@ -7840,14 +7840,17 @@ function paint(theme) {
   theme.glow.forEach((c, i) => root.setProperty("--g" + (i + 1), c));
   root.setProperty("--accent", theme.accent);
 }
+function swatch(b, t) {
+  const sw = b.querySelector(".swatch").style;
+  sw.setProperty("--b", t.base); t.glow.forEach((c, i) => sw.setProperty("--c" + (i + 1), c)); sw.setProperty("--a", t.accent);
+}
 function tile(key, name, t) {
   const b = document.createElement("button");
   b.type = "button"; b.className = "theme" + (key === "custom" ? " custom" : ""); b.dataset.theme = key;
   b.setAttribute("role", "radio");
   b.innerHTML = '<span class="swatch"><i></i><i></i><i></i><b></b></span><span class="name"></span>';
   b.querySelector(".name").textContent = name;
-  const sw = b.querySelector(".swatch").style;
-  sw.setProperty("--b", t.base); t.glow.forEach((c, i) => sw.setProperty("--c" + (i + 1), c)); sw.setProperty("--a", t.accent);
+  swatch(b, t);
   b.addEventListener("click", () => choose(key, t));
   return b;
 }
@@ -7862,6 +7865,7 @@ function update(state) {
   paint(S.theme);
   $$(".theme").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.theme === S.ui_theme)));
   $("#custom").hidden = S.ui_theme !== "custom";
+  swatch($(".theme.custom"), {base: S.themes[0].base, ...S.custom});
   $$("[data-custom]").forEach((input) => {
     const k = input.dataset.custom;
     input.value = k === "accent" ? S.custom.accent : S.custom.glow[+k];
@@ -7897,7 +7901,11 @@ for (const el of $$("[data-key]")) {
                                           el.type === "text" ? "Home page saved" : ""));
 }
 for (const input of $$("[data-custom]")) {
-  input.addEventListener("input", () => { const c = customValue(); paint({base: S.themes[0].base, ...c}); });
+  input.addEventListener("input", () => {
+    const t = {base: S.themes[0].base, ...customValue()};
+    paint(t);
+    swatch($(".theme.custom"), t);
+  });
   input.addEventListener("change", () => set("ui_custom", customValue()));
 }
 for (const el of $$("[data-command]")) {

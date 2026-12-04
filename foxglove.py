@@ -2110,6 +2110,7 @@ class Settings(QObject):
         "privacy_screen": True,            # grey out the windows while Chrome 2 isn't the active app
         "memory_saver": True,              # discard background tabs left unused (BrowserWindow._sleep_tabs)
         "notes": "",                       # the notes panel's text
+        "single_process": False,           # pages run inside Chrome 2's own process (see _on_crashed)
     }
 
     def __init__(self, path: Path):
@@ -15990,6 +15991,8 @@ class BrowserWindow(QMainWindow):
         tools.addAction(self.act_devtools)
         tools.addAction(self.act_source)
         tools.addAction(self.act_clear_data)
+        if self.settings.get("single_process") is True:  # set by _on_crashed's "Restart in Safe Mode"
+            tools.addAction("Turn Off Safe Mode", lambda: (self.settings.set("single_process", False), self.restart_browser()))
         help_menu = menu.submenu("Help")
         help_menu.addAction(self.act_shortcuts)
         help_menu.addAction(self.act_about)
@@ -16445,7 +16448,7 @@ class BrowserWindow(QMainWindow):
         page.iconUrlChanged.connect(lambda url, t=tab: self._tab_updated(t, {"favIconUrl": url.toString()}) if not url.isEmpty() else None)
         page.recentlyAudibleChanged.connect(lambda audible, t=tab: self._tab_updated(t, {"audible": audible}))
         page.audioMutedChanged.connect(lambda muted, t=tab: self._tab_updated(t, {"mutedInfo": {"muted": muted}}))
-        page.renderProcessTerminated.connect(lambda status, _code, t=tab: self._on_crashed(t, status))
+        page.renderProcessTerminated.connect(lambda status, code, t=tab: self._on_crashed(t, status, code))
         page.findTextFinished.connect(lambda result, t=tab: self._on_find_result(t, result))
         page.certificateAccepted.connect(self._on_certificate_accepted)
         page.certificateProblem.connect(lambda error, t=tab: self._on_certificate_problem(t, error))
@@ -16739,14 +16742,25 @@ class BrowserWindow(QMainWindow):
             area = QRect(tab.mapTo(self.content, QPoint(0, 0)), tab.size()) if tab.split is not None else None
             self.content.bubble.show_text(QUrl(url).toDisplayString() if url else "", area)
 
-    def _on_crashed(self, tab: Tab, status) -> None:
+    def _on_crashed(self, tab: Tab, status, code: int = 0) -> None:
         if status == QWebEnginePage.RenderProcessTerminationStatus.NormalTerminationStatus or self._closing:
             return
         tab.crashed, tab.loading = True, False
         self._refresh_tab(tab)
+        # macOS security software (Elastic Endpoint) SIGKILLs Chromium's page processes: run pages in-process instead
+        killed = (IS_MAC and code == 9 and status == QWebEnginePage.RenderProcessTerminationStatus.KilledTerminationStatus
+                  and "--single-process" not in os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split())
         if tab.crash_bar is None or sip.isdeleted(tab.crash_bar):
-            bar = InfoBar(icon("warning", P.WARNING), "<b>This tab crashed.</b> Reload it to try again.", "warning")
-            bar.add_button("Reload Tab", lambda: (bar.dismiss(), tab.page.triggerAction(QWebEnginePage.WebAction.Reload)), True)
+            if killed:
+                bar = InfoBar(icon("warning", P.WARNING), "<b>Security software on this Mac closed this tab.</b> "
+                              f"{APP_NAME} can restart in Safe Mode, which runs pages inside {APP_NAME} itself: "
+                              "less isolated, one bad page can close the whole app, and camera and microphone don't work. "
+                              "Turn it off in More Tools.", "warning")
+                bar.add_button("Restart in Safe Mode", lambda: (self.settings.set("single_process", True),
+                                                                self.restart_browser()), True)
+            else:
+                bar = InfoBar(icon("warning", P.WARNING), "<b>This tab crashed.</b> Reload it to try again.", "warning")
+                bar.add_button("Reload Tab", lambda: (bar.dismiss(), tab.page.triggerAction(QWebEnginePage.WebAction.Reload)), True)
             tab.crash_bar = bar
             tab.add_bar(bar)
 
@@ -18527,6 +18541,16 @@ def install_app(home: Path | None = None) -> int:
     return 0
 
 
+def add_feature_flag(flags: list[str], switch: str, feature: str) -> None:
+    """Add *feature* to the *switch* (--enable-features / --disable-features) in *flags*, merging with one already there."""
+    for i, flag in enumerate(flags):
+        if flag.startswith(switch + "="):
+            if feature not in flag.split("=", 1)[1].split(","):
+                flags[i] = f"{flag},{feature}"
+            return
+    flags.append(f"{switch}={feature}")
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     parser = argparse.ArgumentParser(prog="foxglove.py", description=f"{APP_NAME} web browser")
@@ -18559,6 +18583,17 @@ def main(argv: list[str] | None = None) -> int:
     if vpn is not None and not any(f.startswith("--force-webrtc-ip-handling-policy") for f in flags):
         # Without this, video-call code (WebRTC) reveals your real IP address even through a proxy.
         flags.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+    if settings_preview.get("single_process") is True and "--single-process" not in flags:
+        flags.append("--single-process")  # set by the "Security software closed this tab" bar (_on_crashed)
+    if "--single-process" in flags:
+        # In one process, Chromium runs the audio and camera services on a "utility" thread that crashes on macOS
+        # once a page lists media devices; these features move them onto the browser's own threads.
+        add_feature_flag(flags, "--disable-features", "AudioServiceOutOfProcess")
+        add_feature_flag(flags, "--enable-features", "RunVideoCaptureServiceInBrowserProcess")
+        # The camera service still crashed on its own thread (macOS 27, SIGTRAP on ThreadPoolSingleThreadBackgroundBlocking);
+        # fake devices keep macOS camera code from running at all. Camera and microphone don't work in Safe Mode.
+        if "--use-fake-device-for-media-stream" not in flags:
+            flags.append("--use-fake-device-for-media-stream")
     if sys.platform == "darwin" and "--force-renderer-accessibility" not in flags:
         # Qt's macOS accessibility code crashes (null table) on some web table cells once an app like VoiceOver,
         # Wispr Flow or Grammarly reads the screen; web pages then stay invisible to those apps.

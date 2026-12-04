@@ -230,3 +230,61 @@ def test_mac_turns_off_web_accessibility_tree(fg, monkeypatch, platform, given, 
         fg.main(["foxglove.py"])
     flags = os.environ["QTWEBENGINE_CHROMIUM_FLAGS"].split()
     assert ("--disable-renderer-accessibility" in flags) == added
+
+
+def test_single_process_setting_reaches_chromium(fg, monkeypatch):
+    # Elastic Endpoint (macOS security software) SIGKILLs every page process; the setting runs pages in-process.
+    class Stop(Exception): pass
+    def stop(): raise Stop
+    data_root = fg.set_application_names()
+    fg.write_json(data_root / "Profiles" / "single" / "settings.json", {"single_process": True})
+    monkeypatch.setattr(fg, "register_url_schemes", stop)
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--enable-features=Foo")
+    with pytest.raises(Stop):
+        fg.main(["foxglove.py", "--profile", "single"])
+    flags = os.environ["QTWEBENGINE_CHROMIUM_FLAGS"].split()
+    assert "--single-process" in flags
+    # in one process the audio/camera services crashed the whole app on macOS (SIGTRAP on Chrome_InProcUtilityThread)
+    assert "--disable-features=AudioServiceOutOfProcess" in flags
+    assert "--enable-features=Foo,RunVideoCaptureServiceInBrowserProcess" in flags  # merged, not a second switch
+    assert "--use-fake-device-for-media-stream" in flags  # the camera service still crashed on its own thread
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    with pytest.raises(Stop):
+        fg.main(["foxglove.py", "--profile", "multi"])
+    flags = os.environ["QTWEBENGINE_CHROMIUM_FLAGS"].split()
+    assert "--single-process" not in flags and not any("features=" in f for f in flags)
+
+
+def test_mac_killed_tab_offers_single_process_restart(fg, window, monkeypatch):
+    status = fg.QWebEnginePage.RenderProcessTerminationStatus
+    restarts = []
+    monkeypatch.setattr(window, "restart_browser", lambda: restarts.append(1))
+    monkeypatch.setattr(fg, "IS_MAC", True)
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+    tab = window.current_tab()
+    window._on_crashed(tab, status.KilledTerminationStatus, 9)
+    assert tab.crashed and "Security software" in tab.crash_bar.text.text()
+    tab.crash_bar.buttons.itemAt(0).widget().click()
+    assert window.settings.get("single_process") is True and restarts == [1]
+
+    monkeypatch.setattr(fg, "IS_MAC", False)  # elsewhere (e.g. Linux's out-of-memory killer): the usual bar
+    tab.crash_bar.dismiss()
+    tab.crash_bar = None
+    window._on_crashed(tab, status.KilledTerminationStatus, 9)
+    assert "This tab crashed" in tab.crash_bar.text.text()
+
+
+def tools_actions(window) -> dict:
+    tools = next(a.menu() for a in window._build_app_menu().actions() if a.menu() and a.text() == "More Tools")
+    return {a.text(): a for a in tools.actions()}
+
+
+def test_safe_mode_can_be_turned_off(window, monkeypatch):
+    # Safe Mode weakens page isolation, so it needs a way back (More Tools › Turn Off Safe Mode)
+    restarts = []
+    monkeypatch.setattr(window, "restart_browser", lambda: restarts.append(1))
+    window.settings.set("single_process", False)
+    assert "Turn Off Safe Mode" not in tools_actions(window)
+    window.settings.set("single_process", True)
+    tools_actions(window)["Turn Off Safe Mode"].trigger()
+    assert window.settings.get("single_process") is False and restarts == [1]

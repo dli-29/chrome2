@@ -247,6 +247,7 @@ def test_single_process_setting_reaches_chromium(fg, monkeypatch):
     # in one process the audio/camera services crashed the whole app on macOS (SIGTRAP on Chrome_InProcUtilityThread)
     assert "--disable-features=AudioServiceOutOfProcess" in flags
     assert "--enable-features=Foo,RunVideoCaptureServiceInBrowserProcess" in flags  # merged, not a second switch
+    assert "--use-fake-device-for-media-stream" in flags  # the camera service still crashed on its own thread
     monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "")
     with pytest.raises(Stop):
         fg.main(["foxglove.py", "--profile", "multi"])

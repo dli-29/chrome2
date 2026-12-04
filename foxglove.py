@@ -16754,7 +16754,7 @@ class BrowserWindow(QMainWindow):
             if killed:
                 bar = InfoBar(icon("warning", P.WARNING), "<b>Security software on this Mac closed this tab.</b> "
                               f"{APP_NAME} can restart in Safe Mode, which runs pages inside {APP_NAME} itself: "
-                              "less isolated, and one bad page can close the whole app. "
+                              "less isolated, one bad page can close the whole app, and camera and microphone don't work. "
                               "Turn it off in More Tools.", "warning")
                 bar.add_button("Restart in Safe Mode", lambda: (self.settings.set("single_process", True),
                                                                 self.restart_browser()), True)
@@ -18590,6 +18590,10 @@ def main(argv: list[str] | None = None) -> int:
         # once a page lists media devices; these features move them onto the browser's own threads.
         add_feature_flag(flags, "--disable-features", "AudioServiceOutOfProcess")
         add_feature_flag(flags, "--enable-features", "RunVideoCaptureServiceInBrowserProcess")
+        # The camera service still crashed on its own thread (macOS 27, SIGTRAP on ThreadPoolSingleThreadBackgroundBlocking);
+        # fake devices keep macOS camera code from running at all. Camera and microphone don't work in Safe Mode.
+        if "--use-fake-device-for-media-stream" not in flags:
+            flags.append("--use-fake-device-for-media-stream")
     if sys.platform == "darwin" and "--force-renderer-accessibility" not in flags:
         # Qt's macOS accessibility code crashes (null table) on some web table cells once an app like VoiceOver,
         # Wispr Flow or Grammarly reads the screen; web pages then stay invisible to those apps.

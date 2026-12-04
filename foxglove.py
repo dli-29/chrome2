@@ -2110,6 +2110,7 @@ class Settings(QObject):
         "privacy_screen": True,            # grey out the windows while Chrome 2 isn't the active app
         "memory_saver": True,              # discard background tabs left unused (BrowserWindow._sleep_tabs)
         "notes": "",                       # the notes panel's text
+        "single_process": False,           # pages run inside Chrome 2's own process (see _on_crashed)
     }
 
     def __init__(self, path: Path):
@@ -16445,7 +16446,7 @@ class BrowserWindow(QMainWindow):
         page.iconUrlChanged.connect(lambda url, t=tab: self._tab_updated(t, {"favIconUrl": url.toString()}) if not url.isEmpty() else None)
         page.recentlyAudibleChanged.connect(lambda audible, t=tab: self._tab_updated(t, {"audible": audible}))
         page.audioMutedChanged.connect(lambda muted, t=tab: self._tab_updated(t, {"mutedInfo": {"muted": muted}}))
-        page.renderProcessTerminated.connect(lambda status, _code, t=tab: self._on_crashed(t, status))
+        page.renderProcessTerminated.connect(lambda status, code, t=tab: self._on_crashed(t, status, code))
         page.findTextFinished.connect(lambda result, t=tab: self._on_find_result(t, result))
         page.certificateAccepted.connect(self._on_certificate_accepted)
         page.certificateProblem.connect(lambda error, t=tab: self._on_certificate_problem(t, error))
@@ -16739,14 +16740,23 @@ class BrowserWindow(QMainWindow):
             area = QRect(tab.mapTo(self.content, QPoint(0, 0)), tab.size()) if tab.split is not None else None
             self.content.bubble.show_text(QUrl(url).toDisplayString() if url else "", area)
 
-    def _on_crashed(self, tab: Tab, status) -> None:
+    def _on_crashed(self, tab: Tab, status, code: int = 0) -> None:
         if status == QWebEnginePage.RenderProcessTerminationStatus.NormalTerminationStatus or self._closing:
             return
         tab.crashed, tab.loading = True, False
         self._refresh_tab(tab)
+        # macOS security software (Elastic Endpoint) SIGKILLs Chromium's page processes: run pages in-process instead
+        killed = (IS_MAC and code == 9 and status == QWebEnginePage.RenderProcessTerminationStatus.KilledTerminationStatus
+                  and "--single-process" not in os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split())
         if tab.crash_bar is None or sip.isdeleted(tab.crash_bar):
-            bar = InfoBar(icon("warning", P.WARNING), "<b>This tab crashed.</b> Reload it to try again.", "warning")
-            bar.add_button("Reload Tab", lambda: (bar.dismiss(), tab.page.triggerAction(QWebEnginePage.WebAction.Reload)), True)
+            if killed:
+                bar = InfoBar(icon("warning", P.WARNING), "<b>Security software on this Mac closed this tab.</b> "
+                              f"{APP_NAME} can restart in a mode it leaves alone.", "warning")
+                bar.add_button("Restart in Safe Mode", lambda: (self.settings.set("single_process", True),
+                                                                self.restart_browser()), True)
+            else:
+                bar = InfoBar(icon("warning", P.WARNING), "<b>This tab crashed.</b> Reload it to try again.", "warning")
+                bar.add_button("Reload Tab", lambda: (bar.dismiss(), tab.page.triggerAction(QWebEnginePage.WebAction.Reload)), True)
             tab.crash_bar = bar
             tab.add_bar(bar)
 
@@ -18559,6 +18569,8 @@ def main(argv: list[str] | None = None) -> int:
     if vpn is not None and not any(f.startswith("--force-webrtc-ip-handling-policy") for f in flags):
         # Without this, video-call code (WebRTC) reveals your real IP address even through a proxy.
         flags.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+    if settings_preview.get("single_process") is True and "--single-process" not in flags:
+        flags.append("--single-process")  # set by the "Security software closed this tab" bar (_on_crashed)
     if sys.platform == "darwin" and "--force-renderer-accessibility" not in flags:
         # Qt's macOS accessibility code crashes (null table) on some web table cells once an app like VoiceOver,
         # Wispr Flow or Grammarly reads the screen; web pages then stay invisible to those apps.

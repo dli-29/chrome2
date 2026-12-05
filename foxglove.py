@@ -16617,6 +16617,7 @@ class BrowserWindow(QMainWindow):
         self.side_split.setObjectName("SideSplit")
         self.side_split.setHandleWidth(7)  # (the backdrop shows between the two cards)
         self._agent_slide: QVariantAnimation | None = None
+        self._agent_width = 400  # (the width the user last dragged Claude's panel to)
         self.side_split.addWidget(self.content)
         self.agent_panel: AgentPanel | None = None
         self.card_box = QHBoxLayout()  # the pages float in a rounded card on the backdrop (Arc)
@@ -18767,7 +18768,8 @@ class BrowserWindow(QMainWindow):
     def toggle_agent_panel(self, show: bool | None = None) -> None:
         """Show or hide Claude's side panel (Claude keeps working while it's hidden)."""
         panel = self.agent_panel
-        show = (panel is None or not panel.isVisible()) if show is None else show
+        closing = self._agent_slide is not None and self._agent_slide.endValue() == 0.0
+        show = (panel is None or not panel.isVisible() or closing) if show is None else show
         if show and panel is None:
             panel = self.agent_panel = AgentPanel(self)
             panel.hide()
@@ -18782,9 +18784,11 @@ class BrowserWindow(QMainWindow):
         """The panel opens by growing in from the right as it fades in; it closes the same way back."""
         if self._agent_slide is not None:
             self._agent_slide.stop()
+        elif not show and panel.isVisible():
+            self._agent_width = panel.width()
         total = sum(self.side_split.sizes()) or self.side_split.width()
         start = panel.width() if panel.isVisible() else 0
-        end = min(400, max(300, total - 300)) if show else 0
+        end = min(self._agent_width, max(300, total - 300)) if show else 0
         panel.setMinimumWidth(1)  # (the splitter would stop it at 300)
         effect = QGraphicsOpacityEffect(panel)
         panel.setGraphicsEffect(effect)
@@ -18796,8 +18800,8 @@ class BrowserWindow(QMainWindow):
         slide.setEndValue(float(end))
 
         def step(width) -> None:
-            width = round(float(width))
-            self.side_split.setSizes([max(1, total - width), max(1, width)])
+            width, room = round(float(width)), sum(self.side_split.sizes()) or total
+            self.side_split.setSizes([max(1, room - width), max(1, width)])
             effect.setOpacity(min(1.0, width / max(1, end or start)) if show else width / max(1, start))
 
         def finish() -> None:

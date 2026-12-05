@@ -177,7 +177,8 @@ _CAPTURE = {_PT.MediaAudioCapture, _PT.MediaVideoCapture, _PT.MediaAudioVideoCap
 #  Look & feel
 # ══════════════════════════════════════════════════════════════════════════════════════════
 class P:
-    """Ink-dark neutrals (constant) and an accent that follows the colour theme (apply_theme sets the ACCENT_* names)."""
+    """Ink-dark neutrals and an accent, both following the colour theme: apply_theme makes the neutrals tints of the
+    theme's base colour and sets the ACCENT_* names. (The values here are the default theme's.)"""
     FRAME = "#121019"          # behind the chrome where the backdrop can't paint
     TOOLBAR = "#1c1a24"        # dialogs and pop-up windows
     TAB_SELECTED = "#2e2b3a"
@@ -193,6 +194,10 @@ class P:
     TEXT_3 = "#8d879c"
     TEXT_DISABLED = "#625d70"
     LINE = "#0a090d"
+    ALT_ROW = "#1b1923"
+    DISABLED_BG = "#26232f"
+    BORDER = "#2c2937"
+    INFO = "#2d2840"           # an info bar: the panel tinted with the accent
     ACCENT = "#b9a3ff"
     ACCENT_HOVER = "#cbb9ff"
     ACCENT_PRESSED = "#a58df7"
@@ -235,8 +240,18 @@ def custom_colors(settings) -> tuple[list[str], str] | None:
     return (custom["glow"], custom["accent"]) if custom_colors_ok(custom.get("glow"), custom.get("accent")) else None
 
 
-def apply_theme(accent: str) -> None:
-    """Sets the accent colours and, once there is an app, restyles every widget with them."""
+def apply_theme(accent: str, base: str = THEMES[DEFAULT_THEME][1]) -> None:
+    """Sets the accent colours and the neutrals (the theme's base, lightened) and, once there is an app, restyles every
+    widget with them."""
+    def lift(amount: float) -> str:
+        return _mix("#ffffff", base, amount)
+    P.FRAME, P.FIELD, P.TOOLBAR, P.ALT_ROW, P.PANEL = QColor(base).name(), lift(.02), lift(.045), lift(.035), lift(.06)
+    P.FIELD_FOCUS, P.DISABLED_BG, P.BORDER = lift(.08), lift(.085), lift(.11)
+    P.TAB_SELECTED = P.BUTTON = lift(.12)
+    P.PANEL_BORDER = P.BUTTON_HOVER = lift(.18)
+    P.BUTTON_PRESSED = lift(.23)
+    P.LINE = _mix("#000000", base, .45)
+    P.INFO = _mix(accent, P.PANEL, .14)
     color = QColor(accent)
     P.ACCENT = color.name()
     P.ACCENT_HOVER = _mix(accent, "#ffffff", .8)
@@ -405,7 +420,7 @@ QTabBar#Tabs::tab { background: transparent; border: none; border-radius: 9px; m
 QTabBar#Tabs::tab:hover:!selected { background: rgba(255, 255, 255, 0.07); }
 QTabBar#Tabs::tab:selected { background: rgba(255, 255, 255, 0.15); }
 QTabBar#Tabs[sliding="true"]::tab:selected { background: transparent; }
-QTabBar#Tabs QToolButton { background: rgba(18, 16, 25, 0.85); border: none; border-radius: 6px; margin: 6px 0; }
+QTabBar#Tabs QToolButton { background: %(frame)s; border: none; border-radius: 6px; margin: 6px 0; }
 QTabBar#Tabs QToolButton:hover { background: %(tab_selected)s; }
 QTabBar#Tabs QToolButton::left-arrow { image: url("%(chevron_left)s"); }
 QTabBar#Tabs QToolButton::right-arrow { image: url("%(chevron_right)s"); }
@@ -444,7 +459,7 @@ QPushButton { background: %(button)s; color: %(text)s; border: 1px solid transpa
 QPushButton:hover { background: %(button_hover)s; }
 QPushButton:pressed { background: %(button_pressed)s; }
 QPushButton:focus { border-color: %(accent)s; }
-QPushButton:disabled { background: #26232f; color: %(text_disabled)s; }
+QPushButton:disabled { background: %(disabled_bg)s; color: %(text_disabled)s; }
 QPushButton:default, QPushButton[primary="true"] { background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
 QPushButton:default:hover, QPushButton[primary="true"]:hover { background: %(accent_hover)s; }
 QPushButton:default:pressed, QPushButton[primary="true"]:pressed { background: %(accent_pressed)s; }
@@ -483,8 +498,8 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; 
 QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 
 /* Lists and trees */
-QTreeView, QListView { background: %(field)s; alternate-background-color: #1b1923; color: %(text)s;
-    border: 1px solid #2c2937; border-radius: 8px; padding: 2px; outline: 0;
+QTreeView, QListView { background: %(field)s; alternate-background-color: %(alt_row)s; color: %(text)s;
+    border: 1px solid %(border)s; border-radius: 8px; padding: 2px; outline: 0;
     selection-background-color: %(accent_soft)s; selection-color: %(text)s; }
 QTreeView::item, QListView::item { padding: 4px 2px; border: none; }
 QTreeView::item:hover, QListView::item:hover { background: rgba(251, 251, 254, 0.06); }
@@ -493,7 +508,7 @@ QTreeView::branch { background: transparent; }
 QTreeView::branch:has-children:closed { image: url("%(chevron_right)s"); }
 QTreeView::branch:has-children:open { image: url("%(chevron_down)s"); }
 QHeaderView { background: transparent; }
-QHeaderView::section { background: %(toolbar)s; color: %(text_2)s; border: none; border-bottom: 1px solid #2c2937; padding: 6px 8px; font-weight: 600; }
+QHeaderView::section { background: %(toolbar)s; color: %(text_2)s; border: none; border-bottom: 1px solid %(border)s; padding: 6px 8px; font-weight: 600; }
 
 QProgressBar { background: rgba(251, 251, 254, 0.12); border: none; border-radius: 2px; max-height: 4px; min-height: 4px; color: transparent; }
 QProgressBar::chunk { background: %(accent)s; border-radius: 2px; }
@@ -512,7 +527,7 @@ QScrollArea > QWidget > QWidget { background: transparent; }
 #Panel { background: %(panel)s; border: 1px solid %(panel_border)s; border-radius: 12px; }
 #Panel[square="true"] { border-radius: 0; }
 #PanelSeparator { background: rgba(251, 251, 254, 0.12); }
-#InfoBar { background: #2d2840; border-bottom: 1px solid %(line)s; }
+#InfoBar { background: %(info)s; border-bottom: 1px solid %(line)s; }
 #InfoBar[kind="warning"] { background: #4a3b28; }
 #FindBar { background: transparent; border: none; }
 #FindBar QLineEdit[notfound="true"] { background: #5c2730; border-color: %(danger)s; }
@@ -543,12 +558,12 @@ def apply_dark_palette(app: QApplication) -> None:
     role, group = QPalette.ColorRole, QPalette.ColorGroup
     for r, color in (
         (role.Window, P.TOOLBAR), (role.WindowText, P.TEXT), (role.Base, P.FIELD),
-        (role.AlternateBase, "#1b1923"), (role.Text, P.TEXT), (role.Button, P.BUTTON),
+        (role.AlternateBase, P.ALT_ROW), (role.Text, P.TEXT), (role.Button, P.BUTTON),
         (role.ButtonText, P.TEXT), (role.Highlight, P.ACCENT), (role.HighlightedText, P.ON_ACCENT),
         (role.ToolTipBase, P.PANEL), (role.ToolTipText, P.TEXT), (role.PlaceholderText, P.TEXT_3),
         (role.Link, P.ACCENT), (role.LinkVisited, P.ACCENT_PRESSED), (role.BrightText, P.DANGER),
-        (role.Light, "#454054"), (role.Midlight, "#3a3647"), (role.Mid, "#1c1a24"),
-        (role.Dark, "#0e0d12"), (role.Shadow, "#000000"),
+        (role.Light, P.BUTTON_PRESSED), (role.Midlight, P.BUTTON_HOVER), (role.Mid, P.TOOLBAR),
+        (role.Dark, P.LINE), (role.Shadow, "#000000"),
     ):
         pal.setColor(r, QColor(color))
     for r in (role.WindowText, role.Text, role.ButtonText):
@@ -6834,9 +6849,16 @@ def _mix(a: str, b: str, amount: float) -> str:
                     for c in ("red", "green", "blue"))).name()
 
 
-def ntp_theme_css(theme: str) -> str:
-    """The New Tab page's colours for a theme ("" = Chrome's default): light, dark, and following the system."""
+def ntp_theme_css(theme: str, base: str = "") -> str:
+    """The New Tab page's colours for a theme ("" = the browser's colour theme, its *base*, when dark): light, dark, and
+    following the system."""
     light, dark = dict(NTP_LIGHT), dict(NTP_DARK)
+    if base and not theme:
+        def lift(amount: float) -> str:
+            return _mix("#ffffff", base, amount)
+        dark.update({"bg": lift(.045), "box-bg": lift(.1), "box-hover": lift(.14), "tile-bg": lift(.1), "apps-bg": lift(.07),
+                     "apps-card": lift(.03), "menu-bg": lift(.1), "dialog-bg": lift(.1), "field-bg": lift(.03),
+                     "panel-bg": lift(.08), "card-bg": lift(.045), "avatar-bg": lift(.14), "divider": lift(.14)})
     seed = next((color for key, _name, color in NTP_COLORS if key == theme), None)
     if seed:
         light.update({"bg": _mix(seed, "#ffffff", .14), "tile-bg": _mix(seed, "#ffffff", .24),
@@ -6901,7 +6923,7 @@ class NewTabPage(QObject):
         return {"mode": mode, "show": bool(self.settings.get("ntp_show_shortcuts")),
                 "max": NTP_MAX_SHORTCUTS if mode == "custom" else NTP_MAX_MOST_VISITED,
                 "tiles": [dict(t, icon=self._icon_url(t["url"])) for t in tiles],
-                "theme": theme, "theme_css": ntp_theme_css(theme), "hidden": len(self._hidden())}
+                "theme": theme, "theme_css": ntp_theme_css(theme, theme_of(self.settings)[0]), "hidden": len(self._hidden())}
 
     def render(self) -> str:
         engine = self.settings.get("search_engine")
@@ -6916,8 +6938,7 @@ class NewTabPage(QObject):
             "LOGO_MODE": "single" if state["theme"] else "color",
             "THEME_CSS": state["theme_css"],
             "OGB": "" if google else "hidden",
-            "LOGO": GOOGLE_LOGO_SVG if google else f'<div class="wordmark">{html.escape(engine)}</div>',
-            "PLACEHOLDER": html.escape(f"Search {engine} or type a URL", quote=True),
+            "LOGO": NTP_WORDMARK,
             "APPS": "".join(f'<a class="app" href="{url}">{NTP_APP_ICONS[key]}<span>{name}</span></a>'
                             for key, name, url in NTP_APPS),
             "COLORS": colors,
@@ -6993,11 +7014,6 @@ class NewTabPage(QObject):
 
     def _handle(self, request: dict) -> dict:
         action, s = request.get("action"), self.settings
-        if action == "navigate":
-            url = url_from_input(str(request.get("text") or "")[:8192], s.search_template())
-            if url.scheme().lower() in ("javascript", "data", "blob", "view-source"):
-                url = QUrl(s.search_template().format(quote_plus(str(request.get("text")))))
-            return {"url": url.toString(QUrl.ComponentFormattingOption.FullyEncoded)}
         if action == "prefs":
             if request.get("mode") in ("custom", "most_visited"):
                 s.set("ntp_shortcut_mode", request["mode"])
@@ -7165,14 +7181,9 @@ class InternalPages(QWebEngineUrlSchemeHandler):
 
 
 # The Google logo (Chrome shows it in colour, or in one colour in dark mode and with a colour theme)
-GOOGLE_LOGO_SVG = """<svg class="glogo" viewBox="0 0 272 92" width="272" height="92" role="img" aria-label="Google">
-<path fill="#EA4335" d="M115.75 47.18c0 12.77-9.99 22.18-22.25 22.18s-22.25-9.41-22.25-22.18C71.25 34.32 81.24 25 93.5 25s22.25 9.32 22.25 22.18zm-9.74 0c0-7.98-5.79-13.44-12.51-13.44S80.99 39.2 80.99 47.18c0 7.9 5.79 13.44 12.51 13.44s12.51-5.55 12.51-13.44z"/>
-<path fill="#FBBC05" d="M163.75 47.18c0 12.77-9.99 22.18-22.25 22.18s-22.25-9.41-22.25-22.18c0-12.85 9.99-22.18 22.25-22.18s22.25 9.32 22.25 22.18zm-9.74 0c0-7.98-5.79-13.44-12.51-13.44s-12.51 5.46-12.51 13.44c0 7.9 5.79 13.44 12.51 13.44s12.51-5.55 12.51-13.44z"/>
-<path fill="#4285F4" d="M209.75 26.34v39.82c0 16.38-9.66 23.07-21.08 23.07-10.75 0-17.22-7.19-19.66-13.07l8.48-3.53c1.51 3.61 5.21 7.87 11.17 7.87 7.31 0 11.84-4.51 11.84-13v-3.19h-.34c-2.18 2.69-6.38 5.04-11.68 5.04-11.09 0-21.25-9.66-21.25-22.09 0-12.52 10.16-22.26 21.25-22.26 5.29 0 9.49 2.35 11.68 4.96h.34v-3.61h9.25zm-8.56 20.92c0-7.81-5.21-13.52-11.84-13.52-6.72 0-12.35 5.71-12.35 13.52 0 7.73 5.63 13.36 12.35 13.36 6.63 0 11.84-5.63 11.84-13.36z"/>
-<path fill="#34A853" d="M225 3v65h-9.5V3h9.5z"/>
-<path fill="#EA4335" d="M262.02 54.48l7.56 5.04c-2.44 3.61-8.32 9.83-18.48 9.83-12.6 0-22.01-9.74-22.01-22.18 0-13.19 9.49-22.18 20.92-22.18 11.51 0 17.14 9.16 18.98 14.11l1.01 2.52-29.65 12.28c2.27 4.45 5.8 6.72 10.75 6.72 4.96 0 8.4-2.44 10.92-6.14zm-23.27-7.98l19.82-8.23c-1.09-2.77-4.37-4.7-8.23-4.7-4.95 0-11.84 4.37-11.59 12.93z"/>
-<path fill="#4285F4" d="M35.29 41.41V32H67c.31 1.64.47 3.58.47 5.68 0 7.06-1.93 15.79-8.15 22.01-6.05 6.3-13.78 9.66-24.02 9.66C16.32 69.35.36 53.89.36 34.91.36 15.93 16.32.47 35.3.47c10.5 0 17.98 4.12 23.6 9.49l-6.64 6.64c-4.03-3.78-9.49-6.72-16.97-6.72-13.86 0-24.7 11.17-24.7 25.03 0 13.86 10.84 25.03 24.7 25.03 8.99 0 14.11-3.61 17.39-6.89 2.66-2.66 4.41-6.46 5.1-11.65l-22.49.01z"/>
-</svg>"""
+# "Chrome 2" in the Google logo's letter colours and a typeface close to its own
+NTP_WORDMARK = ('<div class="wordmark" role="img" aria-label="Chrome 2">' + "".join(
+    f'<span class="{c}">{ch}</span>' for ch, c in zip("Chrome 2", ("b", "r", "y", "b", "g", "r", "b", "b"))) + "</div>")
 _G_ICON = ('<path fill="#4285F4" d="M45.12 24.5c0-1.56-.14-3.06-.4-4.5H24v8.51h11.84c-.51 2.75-2.06 5.08-4.39 6.64v5.52h7.11'
            'c4.16-3.83 6.56-9.47 6.56-16.17z"/><path fill="#34A853" d="M24 46c5.94 0 10.92-1.97 14.56-5.33l-7.11-5.52c-1.97 '
            '1.32-4.49 2.1-7.45 2.1-5.73 0-10.58-3.87-12.31-9.07H4.34v5.7C7.96 41.07 15.4 46 24 46z"/><path fill="#FBBC05" '
@@ -7279,21 +7290,10 @@ svg { display: block; }
 #content { display: flex; flex-direction: column; align-items: center; padding-top: 56px; min-height: 100vh; position: relative; z-index: 1; }
 #logo { flex-shrink: 0; min-height: 168px; display: flex; flex-direction: column; justify-content: flex-end; margin-bottom: 38px; user-select: none; }
 #logo svg { width: 272px; height: 92px; }
-:root[data-logo=single] .glogo path, :root[data-appearance=dark] .glogo path { fill: var(--logo); }
-@media (prefers-color-scheme: dark) { :root[data-appearance=system] .glogo path { fill: var(--logo); } }
-.wordmark { font-size: 60px; font-weight: 500; letter-spacing: -1px; line-height: 92px; color: var(--logo-text); }
-#searchbox { --box-width: 337px; position: relative; width: var(--box-width); margin: 0 0 16px; }
-@media (min-width: 560px) { #searchbox { --box-width: 449px; } }
-@media (min-width: 672px) { #searchbox { --box-width: 561px; } }
-#q { display: block; width: 100%; height: 48px; border: 0; border-radius: 24px; outline: none; background: var(--box-bg); color: var(--text);
-  box-shadow: var(--box-shadow); font: inherit; font-size: 16px; padding: 0 96px 0 52px; }
-#q:hover { background: var(--box-hover); box-shadow: var(--box-shadow-hover); }
-#q::placeholder { color: var(--placeholder); opacity: 1; }
-#searchbox .search-icon { position: absolute; left: 16px; top: 14px; width: 20px; height: 20px; fill: var(--icon); pointer-events: none; }
-.box-buttons { position: absolute; right: 8px; top: 4px; display: flex; }
-.box-buttons .round { width: 40px; height: 40px; }
-.box-buttons .round:hover { background: var(--tile-hover); }
-.box-buttons svg { width: 24px; height: 24px; }
+.wordmark { font: 500 84px/92px "Product Sans", "Google Sans", Futura, "Century Gothic", "Avenir Next", system-ui, sans-serif;
+  letter-spacing: -2px; color: var(--logo-text); white-space: nowrap; }
+.wordmark .b { color: #4285f4; } .wordmark .r { color: #ea4335; } .wordmark .y { color: #fbbc05; } .wordmark .g { color: #34a853; }
+:root[data-logo=single] .wordmark span { color: var(--logo-text); }
 #tiles { --columns: 5; display: grid; grid-template-columns: repeat(var(--columns), 112px); justify-content: center; margin-top: 8px; }
 .tile { position: relative; width: 112px; height: 112px; border-radius: 4px; display: flex; flex-direction: column; align-items: center;
   color: var(--tile-text); text-decoration: none; cursor: pointer; border: 0; background: none; padding: 0; user-select: none; outline-offset: -2px; }
@@ -7380,25 +7380,6 @@ dialog h2 { margin: 0; padding: 20px 20px 16px; font-size: 15px; font-weight: 40
 <div id="apps-menu" role="menu" hidden><div class="apps">{{APPS}}</div></div>
 <main id="content">
   <div id="logo">{{LOGO}}</div>
-  <form id="searchbox" role="search" autocomplete="off">
-    <svg class="search-icon" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-    <input id="q" type="search" placeholder="{{PLACEHOLDER}}" aria-label="{{PLACEHOLDER}}" spellcheck="false" autocomplete="off" maxlength="2048">
-    <div class="box-buttons" {{OGB}}>
-      <button id="voice" class="round" type="button" title="Search by voice" aria-label="Search by voice"><svg viewBox="0 0 24 24">
-        <path fill="#4285f4" d="M12 15c1.66 0 3-1.31 3-2.97V5.01C15 3.35 13.66 2 12 2S9 3.34 9 5.01v7.02C9 13.69 10.34 15 12 15z"/>
-        <path fill="#34a853" d="M11 18.08h2V22h-2z"/>
-        <path fill="#fbbc04" d="M7.05 16.87C5.78 15.54 5 14.04 5 12h2c0 1.45.56 2.42 1.47 3.38v.32l-1.15 1.18z"/>
-        <path fill="#ea4335" d="M12 16.93a4.97 5.25 0 0 1-3.54-1.55l-1.41 1.49C8.31 18.21 10.07 19 12 19c3.87 0 6.99-2.92 6.99-7H17c0 2.92-2.24 4.93-5 4.93z"/>
-      </svg></button>
-      <a id="lens" class="round" href="https://lens.google.com/" title="Search by image" aria-label="Search by image"><svg viewBox="0 0 24 24">
-        <path fill="#ea4335" d="M3 7.5V7a4 4 0 0 1 4-4h1.5v2.2H7A1.8 1.8 0 0 0 5.2 7v.5z"/>
-        <path fill="#fbbc04" d="M3 16.5V17a4 4 0 0 0 4 4h1.5v-2.2H7A1.8 1.8 0 0 1 5.2 17v-.5z"/>
-        <path fill="#4285f4" d="M21 7.5V7a4 4 0 0 0-4-4h-1.5v2.2H17A1.8 1.8 0 0 1 18.8 7v.5z"/>
-        <circle cx="12" cy="12" r="3.3" fill="none" stroke="#4285f4" stroke-width="2.2"/>
-        <circle cx="18.2" cy="18.2" r="2.1" fill="#34a853"/>
-      </svg></a>
-    </div>
-  </form>
   <div id="tiles" role="list" aria-label="Shortcuts"></div>
 </main>
 <button id="customize" type="button" title="Customize this page" aria-controls="panel" aria-expanded="false">
@@ -7442,7 +7423,7 @@ dialog h2 { margin: 0; padding: 20px 20px 16px; font-size: 15px; font-weight: 40
 "use strict";
 const $ = (id) => document.getElementById(id);
 const S = JSON.parse($("state").textContent);
-const tiles = $("tiles"), q = $("q"), menu = $("tile-menu"), dialog = $("edit"), panel = $("panel"), apps = $("apps-menu");
+const tiles = $("tiles"), menu = $("tile-menu"), dialog = $("edit"), panel = $("panel"), apps = $("apps-menu");
 let menuIndex = -1, editing = -1, dragFrom = -1, undo = null, toastTimer = 0;
 
 async function api(body) {
@@ -7492,21 +7473,11 @@ function tile(t, index) {
   return a;
 }
 
-function addTile() {
-  const b = el("button", "tile add"); b.type = "button"; b.title = "Add shortcut"; b.setAttribute("role", "listitem");
-  const iconBox = el("div", "tile-icon"); iconBox.append(icon("add"));
-  const title = el("div", "tile-title"); title.append(el("span", "", "Add shortcut"));
-  b.append(iconBox, title);
-  b.addEventListener("click", () => openDialog(-1));
-  return b;
-}
-
 function render() {
   $("theme").textContent = S.theme_css;
   document.documentElement.dataset.logo = S.theme ? "single" : "color";
   tiles.hidden = !S.show;
   tiles.replaceChildren(...S.tiles.map(tile));
-  if (S.mode === "custom" && S.tiles.length < S.max) tiles.append(addTile());
   const n = tiles.children.length;
   tiles.style.setProperty("--columns", n <= 5 ? Math.max(n, 1) : Math.ceil(n / 2));
   $("show").checked = S.show;
@@ -7514,15 +7485,6 @@ function render() {
   for (const radio of document.querySelectorAll("input[name=mode]")) radio.checked = radio.value === S.mode;
   for (const chip of document.querySelectorAll(".chip")) chip.setAttribute("aria-pressed", String(chip.dataset.theme === S.theme));
 }
-
-// ── the search box: what the address bar would do with the text ──
-$("searchbox").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const text = q.value.trim();
-  if (!text) return;
-  try { const {url} = await api({action: "navigate", text}); if (url) location.href = url; } catch (err) { showToast(err.message); }
-});
-$("voice").addEventListener("click", () => { q.focus(); showToast("Voice search isn't available in this browser"); });
 
 // ── shortcut menu, dialog, toast ──
 function closeMenus() {
@@ -8249,12 +8211,20 @@ class WebView(QWebEngineView):
 class Tab(QWidget):
     """One browser tab: the web view, optional developer tools and the tab's notification bars."""
 
+    def _paint_blank(self, url: QUrl) -> None:
+        """What shows before a page paints: the theme's colour for a new tab and the browser's own pages (no white flash),
+        white for web pages (it's also the colour of pages that set none)."""
+        dark = (url.isEmpty() or url.scheme() == "foxglove") and self.win.settings.get("website_appearance") != "light"
+        self.page.setBackgroundColor(QColor(P.TOOLBAR if dark else "#ffffff"))
+
     def __init__(self, win: "BrowserWindow"):
         super().__init__()
         self.win = win
         self.view = WebView(self)
         self.page = WebPage(win.profile, self.view)
         self.view.setPage(self.page)
+        self._paint_blank(QUrl())
+        self.page.urlChanged.connect(self._paint_blank)
         self.tab_id, self.window_id = next(_TAB_IDS), MAIN_WINDOW_ID  # what chrome.tabs calls this tab
         win.extensions.wire_tab(self.page, self.tab_id)
         self.splitter = QSplitter(Qt.Orientation.Vertical)
@@ -8625,7 +8595,8 @@ class TabBar(QTabBar):
         self.pill.valueChanged.connect(lambda *_: self.update())
         self.pill.finished.connect(lambda: self._sliding(False))
         self._last_pill = QRectF()
-        self._pill_from = QRectF()
+        self._pill_from = QRectF()  # (null: the pill grows in where it is, on a tab that was just opened)
+        self._fresh = -1
         self.currentChanged.connect(self._glide)
 
     def label(self, index: int) -> TabLabel | None:
@@ -8733,11 +8704,23 @@ class TabBar(QTabBar):
     def pill_rect(self, index: int) -> QRectF:
         return QRectF(self.tabRect(index).adjusted(2, 4, -2, -4)) if 0 <= index < self.count() else QRectF()  # = QSS margin
 
+    def tabInserted(self, index: int) -> None:
+        super().tabInserted(index)
+        self._fresh = index
+        QTimer.singleShot(0, lambda: setattr(self, "_fresh", -1))
+
+    def _pill_t(self) -> float:
+        return float(self.pill.currentValue()) if self.pill.state() == QVariantAnimation.State.Running else 1.0
+
     def pill_now(self) -> QRectF:
         end = self.pill_rect(self.currentIndex())
-        if self.pill.state() != QVariantAnimation.State.Running or self._pill_from.isNull() or end.isNull():
+        if self.pill.state() != QVariantAnimation.State.Running or end.isNull():
             return end
         t, a = float(self.pill.currentValue()), self._pill_from
+        if a.isNull():  # growing in from the middle of the new tab
+            grown = QRectF(0, 0, end.width() * (0.55 + 0.45 * t), end.height() * (0.75 + 0.25 * t))
+            grown.moveCenter(end.center())
+            return grown
         return QRectF(a.x() + (end.x() - a.x()) * t, a.y() + (end.y() - a.y()) * t,
                       a.width() + (end.width() - a.width()) * t, a.height() + (end.height() - a.height()) * t)
 
@@ -8750,7 +8733,9 @@ class TabBar(QTabBar):
 
     def _glide(self, index: int) -> None:
         start, end = self._last_pill, self.pill_rect(index)  # (from where it was last drawn: mid-glide too)
-        if start.isNull() or end.isNull() or start == end:
+        if index == self._fresh and not end.isNull():
+            start = QRectF()  # a new tab: the pill is there at once (a glide from the old tab would trail behind it)
+        elif start.isNull() or end.isNull() or start == end:
             return
         self.pill.stop()
         self._pill_from = start
@@ -8763,7 +8748,7 @@ class TabBar(QTabBar):
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 38))
+            painter.setBrush(QColor(255, 255, 255, round(38 * (self._pill_t() if self._pill_from.isNull() else 1))))
             painter.drawRoundedRect(self._last_pill, 9, 9)
             painter.end()
         # The two tabs of a split view share one rounded outline (accent-coloured while it's shown), like Chrome.
@@ -16174,7 +16159,9 @@ class AgentPanel(QFrame):
         self.setObjectName("AgentPanel")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setMinimumWidth(300)
-        self.setStyleSheet(AGENT_PANEL_QSS % {name.lower(): value for name, value in vars(P).items() if name.isupper()})
+        self.restyle()
+        self.corners = [CardCorner(self, c) for c in (Qt.Corner.TopLeftCorner, Qt.Corner.TopRightCorner,
+                                                      Qt.Corner.BottomLeftCorner, Qt.Corner.BottomRightCorner)]
         self.keys = AgentKeyStore(win.session_path.parent)
         self.session = AgentSession(win, self.keys)
         self.indicator = AgentIndicator(lambda: self.session.stop(), self)
@@ -16510,6 +16497,15 @@ class AgentPanel(QFrame):
         self._show_hint()
         self.focus_input()
 
+    def restyle(self) -> None:
+        """(Again when the colour theme changes: its own style sheet has the theme's colours in it.)"""
+        self.setStyleSheet(AGENT_PANEL_QSS % {name.lower(): value for name, value in vars(P).items() if name.isupper()})
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        for corner in self.corners:  # a rounded card of its own, beside the pages' card
+            corner.place()
+
     def focus_input(self) -> None:
         self.input.setFocus()
 
@@ -16618,7 +16614,9 @@ class BrowserWindow(QMainWindow):
             column.addWidget(widget)
         self.side_split = QSplitter(Qt.Orientation.Horizontal)  # the pages | Claude's side panel (made when first opened)
         self.side_split.setChildrenCollapsible(False)
-        self.side_split.setHandleWidth(3)
+        self.side_split.setObjectName("SideSplit")
+        self.side_split.setHandleWidth(7)  # (the backdrop shows between the two cards)
+        self._agent_slide: QVariantAnimation | None = None
         self.side_split.addWidget(self.content)
         self.agent_panel: AgentPanel | None = None
         self.card_box = QHBoxLayout()  # the pages float in a rounded card on the backdrop (Arc)
@@ -17803,7 +17801,7 @@ class BrowserWindow(QMainWindow):
             panel = self.agent_panel
             if self._fullscreen_tab is None:
                 self._state_before_fullscreen = self.windowState()
-                self._panel_before_fullscreen = panel is not None and not sip.isdeleted(panel) and panel.isVisible()
+                self._panel_before_fullscreen = self.agent_button.isChecked()  # (shown, or sliding in: not out)
             self._fullscreen_tab = tab
             self._set_card(False)
             for widget in (self.tab_strip, self.nav_bar, self.bookmarks_bar, self.separator, self.find_bar, panel):
@@ -17861,8 +17859,10 @@ class BrowserWindow(QMainWindow):
 
     def apply_theme(self) -> None:
         theme = theme_of(self.settings)
-        apply_theme(theme[2])
+        apply_theme(theme[2], theme[0])
         self.backdrop.set_theme(theme)
+        if self.agent_panel is not None and not sip.isdeleted(self.agent_panel):
+            self.agent_panel.restyle()
         self.tab_bar.update()
 
     def toggle_fullscreen(self) -> None:
@@ -18770,14 +18770,49 @@ class BrowserWindow(QMainWindow):
         show = (panel is None or not panel.isVisible()) if show is None else show
         if show and panel is None:
             panel = self.agent_panel = AgentPanel(self)
+            panel.hide()
             self.side_split.addWidget(panel)
-            width = 400
-            self.side_split.setSizes([max(300, self.side_split.width() - width), width])
-        if panel is not None:
-            panel.setVisible(show)
+        if panel is not None and (show != panel.isVisible() or self._agent_slide is not None):
+            self._slide_agent_panel(panel, show)
             if show:
                 panel.focus_input()
         self.agent_button.setChecked(show)
+
+    def _slide_agent_panel(self, panel: AgentPanel, show: bool) -> None:
+        """The panel opens by growing in from the right as it fades in; it closes the same way back."""
+        if self._agent_slide is not None:
+            self._agent_slide.stop()
+        total = sum(self.side_split.sizes()) or self.side_split.width()
+        start = panel.width() if panel.isVisible() else 0
+        end = min(400, max(300, total - 300)) if show else 0
+        panel.setMinimumWidth(1)  # (the splitter would stop it at 300)
+        effect = QGraphicsOpacityEffect(panel)
+        panel.setGraphicsEffect(effect)
+        panel.show()
+        slide = self._agent_slide = QVariantAnimation(self)
+        slide.setDuration(300 if show else 220)
+        slide.setEasingCurve(QEasingCurve.Type.OutCubic if show else QEasingCurve.Type.InCubic)
+        slide.setStartValue(float(start))
+        slide.setEndValue(float(end))
+
+        def step(width) -> None:
+            width = round(float(width))
+            self.side_split.setSizes([max(1, total - width), max(1, width)])
+            effect.setOpacity(min(1.0, width / max(1, end or start)) if show else width / max(1, start))
+
+        def finish() -> None:
+            self._agent_slide = None
+            if sip.isdeleted(panel):
+                return
+            panel.setGraphicsEffect(None)
+            panel.setMinimumWidth(300)
+            if not show:
+                panel.hide()
+
+        slide.valueChanged.connect(step)
+        slide.finished.connect(finish)
+        step(start)
+        slide.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
     def apply_force_dark(self) -> None:
         # Takes effect as pages load; open tabs aren't reloaded so nothing typed into them is lost.
@@ -19589,7 +19624,7 @@ def main(argv: list[str] | None = None) -> int:
     CookieIndex.of(profile)  # before any page: it starts from the cookies saved last time
 
     settings = Settings(profile_dir / "settings.json")
-    apply_theme(theme_of(settings)[2])
+    apply_theme(theme_of(settings)[2], theme_of(settings)[0])
     favicons = FaviconCache(profile_dir / "favicons")
     bookmarks = BookmarkStore(profile_dir / "bookmarks.json", favicons)
     history = HistoryStore(profile_dir / "history.sqlite")

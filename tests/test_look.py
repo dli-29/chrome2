@@ -125,6 +125,17 @@ def style(page, selector: str, prop: str) -> str:
     return run_js(page, f"getComputedStyle(document.querySelector({json.dumps(selector)}))[{json.dumps(prop)}]")
 
 
+def rgb(color: str) -> str:
+    c = QColor(color)
+    return f"rgb({c.red()}, {c.green()}, {c.blue()})"
+
+
+def ntp_api(page, body: dict) -> str:
+    token = run_js(page, "JSON.parse(document.getElementById('state').textContent).token")
+    return run_js_async(page, f"""const r = await fetch('/api', {{method: 'POST', headers: {{'X-NTP-Token': {json.dumps(token)}}},
+      body: JSON.stringify({json.dumps(body)})}}); const a = await r.json(); return a.error || 'ok'""")
+
+
 def fill_dialog(page, name: str, url: str) -> None:
     run_js(page, f"""(() => {{
   document.getElementById('name').value = {json.dumps(name)};
@@ -139,21 +150,18 @@ def test_new_tab_page_looks_like_chromes(fg, window, ntp, server):
     page = open_ntp(window)
     assert run_js(page, "document.title") == "New Tab" and window.windowTitle() == "Chrome 2"
     assert window.url_bar.text() == ""
-    assert run_js(page, "!!document.querySelector('#logo svg.glogo[aria-label=Google]')")
-    assert run_js(page, "document.getElementById('q').placeholder") == "Search Google or type a URL"
+    assert run_js(page, "document.querySelector('#logo .wordmark').textContent") == "Chrome 2"  # no search box, no Add
+    assert run_js(page, "!document.getElementById('q') && !document.querySelector('#tiles .tile.add')")  # shortcut tile
     assert run_js(page, "[...document.querySelectorAll('#ogb .link')].map((a) => a.textContent)") == ["Gmail", "Images"]
     assert run_js(page, "document.getElementById('apps').title + '|' + document.getElementById('avatar').title") == \
         "Google apps|Google Account"
     assert run_js(page, "document.querySelector('#customize span').textContent") == "Customize Chrome"
-    assert style(page, "#q", "width") == "561px" and style(page, "#q", "height") == "48px"
-    assert style(page, "#q", "borderTopLeftRadius") == "24px"
     assert style(page, ".tile", "width") == "112px" and style(page, ".tile-icon", "borderTopLeftRadius") == "50%"
     assert tiles(page) == [["Site a", server.url("/page?a")], ["Site b", server.url("/page?b")],
                            ["Site c", server.url("/page?c")]]  # My shortcuts: the most visited until edited
-    assert run_js(page, "document.querySelector('#tiles .tile.add .tile-title span').textContent") == "Add shortcut"
-    # dark (the default appearance): Chrome's dark colours and a white logo
-    assert style(page, "body", "backgroundColor") == "rgb(32, 33, 36)"
-    assert style(page, ".glogo path", "fill") == "rgb(255, 255, 255)"
+    # dark (the default appearance): the browser theme's colours, the logo in Google's
+    assert style(page, "body", "backgroundColor") == rgb(fg._mix("#ffffff", fg.THEMES["dusk"][1], .045))
+    assert style(page, ".wordmark span", "color") == "rgb(66, 133, 244)"
     # the Google apps menu
     run_js(page, "document.getElementById('apps').click(); 1")
     assert poll_js(page, "!document.getElementById('apps-menu').hidden")
@@ -163,13 +171,12 @@ def test_new_tab_page_looks_like_chromes(fg, window, ntp, server):
     window.settings.set("website_appearance", "light")
     page = open_ntp(window)
     assert style(page, "body", "backgroundColor") == "rgb(255, 255, 255)"
-    assert style(page, ".glogo path", "fill") == "rgb(234, 67, 53)"  # the red "o"
-    # another search engine: its name instead of Google's logo, no Google bar
+    assert style(page, ".wordmark span:nth-child(2)", "color") == "rgb(234, 67, 53)"  # the red "h"
+    # another search engine: no Google bar
     window.settings.set("search_engine", "DuckDuckGo")
     page = open_ntp(window)
-    assert run_js(page, "document.querySelector('#logo .wordmark').textContent") == "DuckDuckGo"
+    assert run_js(page, "document.querySelector('#logo .wordmark').textContent") == "Chrome 2"
     assert run_js(page, "document.getElementById('ogb').hidden") is True
-    assert run_js(page, "document.getElementById('q').placeholder") == "Search DuckDuckGo or type a URL"
 
 
 def test_shortcut_favicons_come_from_the_browsers_cache(fg, window, ntp, server):
@@ -190,26 +197,23 @@ def test_my_shortcuts_add_edit_remove_undo(fg, window, ntp):
     page = open_ntp(window)
     assert tiles(page) == []
     settings = window.settings
-    run_js(page, "document.querySelector('#tiles .tile.add').click(); 1")
-    assert poll_js(page, "document.getElementById('edit').open && document.getElementById('edit-title').textContent") == "Add shortcut"
-    fill_dialog(page, "Example", "example.com")
-    wait_until(lambda: settings.get("ntp_shortcuts") == [{"title": "Example", "url": "https://example.com"}])
-    assert poll_js(page, "!document.getElementById('edit').open")
-    assert poll_js(page, "document.getElementById('toast-text').textContent") == "Shortcut added"
-    assert tiles(page) == [["Example", "https://example.com"]]
-    # the same address again, and things that aren't web addresses, are refused in the dialog
-    for url, error in (("https://example.com", "Shortcut already exists"), ("javascript:alert(1)", "Type a valid URL"),
+    # (the page has no Add shortcut tile any more: shortcuts come from its channel, or the most visited sites)
+    assert ntp_api(page, {"action": "add", "title": "Example", "url": "https://example.com"}) == "ok"
+    assert settings.get("ntp_shortcuts") == [{"title": "Example", "url": "https://example.com"}]
+    # a name is text, never markup
+    assert ntp_api(page, {"action": "add", "title": "<img src=x onerror=\"document.title='pwned'\">",
+                          "url": "http://127.0.0.1:9/second"}) == "ok"
+    page = open_ntp(window)
+    poll_js(page, "document.querySelectorAll('#tiles a.tile').length === 2")
+    # the same address as another shortcut, and things that aren't web addresses, are refused in the dialog
+    for url, error in (("http://127.0.0.1:9/second", "Shortcut already exists"), ("javascript:alert(1)", "Type a valid URL"),
                        ("chrome-extension://abc/x.html", "Type a valid URL")):
-        run_js(page, "document.querySelector('#tiles .tile.add').click(); 1")
+        run_js(page, "document.querySelector('#tiles a.tile .tile-action').click(); 1")
+        run_js(page, "document.getElementById('menu-edit').click(); 1")
         fill_dialog(page, "Bad", url)
         assert poll_js(page, "document.getElementById('url-error').textContent") == error
         run_js(page, "document.getElementById('cancel').click(); 1")
-    assert len(settings.get("ntp_shortcuts")) == 1
-    # a name is text, never markup
-    run_js(page, "document.querySelector('#tiles .tile.add').click(); 1")
-    fill_dialog(page, "<img src=x onerror=\"document.title='pwned'\">", "http://127.0.0.1:9/second")
-    wait_until(lambda: len(settings.get("ntp_shortcuts")) == 2)
-    poll_js(page, "document.querySelectorAll('#tiles a.tile').length === 2")
+    assert settings.get("ntp_shortcuts")[0]["url"] == "https://example.com"
     assert run_js(page, "document.querySelectorAll('#tiles .tile-title img').length") == 0
     assert tiles(page)[1][0].startswith("<img src=x")
     # Edit, from the tile's menu
@@ -270,22 +274,11 @@ def test_most_visited_sites_mode(fg, window, ntp, server):
     run_js(page, "document.querySelector('.chip[data-theme=green]').click(); 1")
     wait_until(lambda: settings.get("ntp_theme") == "green")
     assert poll_js(page, "document.documentElement.dataset.logo") == "single"
-    assert style(page, "body", "backgroundColor") != "rgb(32, 33, 36)"
+    themed = rgb(fg._mix("#ffffff", fg.THEMES["dusk"][1], .045))
+    assert style(page, "body", "backgroundColor") != themed
     run_js(page, "document.querySelector('.chip[data-theme=\"\"]').click(); 1")
     wait_until(lambda: settings.get("ntp_theme") == "")
-    assert poll_js(page, "getComputedStyle(document.body).backgroundColor") == "rgb(32, 33, 36)"
-
-
-def test_search_box_searches_or_opens_addresses(fg, window, ntp, server, monkeypatch):
-    monkeypatch.setitem(fg.SEARCH_ENGINES, "Google", server.url("/page?q={}"))
-    tab = window.current_tab()
-    for text, expected in (("hello world", server.url("/page?q=hello+world")),
-                           (f"127.0.0.1:{server.port}/page?n=typed", server.url("/page?n=typed")),
-                           ("javascript:alert(1)", server.url("/page?q=javascript%3Aalert%281%29"))):
-        page = open_ntp(window)
-        run_js(page, f"document.getElementById('q').value = {json.dumps(text)}; "
-                     "document.getElementById('searchbox').requestSubmit(); 1")
-        wait_until(lambda: tab.url().toString() == expected and not tab.loading, 20, f"{text!r} -> {expected}")
+    assert poll_js(page, "getComputedStyle(document.body).backgroundColor") == themed
 
 
 # ── only the New Tab page can use its channel ──

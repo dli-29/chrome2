@@ -188,7 +188,7 @@ def test_the_tab_pill_glides(fg, window):
 
 
 def test_the_pill_follows_tabs_that_open_and_close(fg, window):
-    """(It used to slide back, then jump: it aimed at where the new tab was before the tabs shrank.)"""
+    """(It used to slide back, then jump; then it trailed behind the new tab. Now it grows in on the new tab at once.)"""
     window.resize(700, 600)
     window.show()
     bar = window.tab_bar
@@ -196,11 +196,12 @@ def test_the_pill_follows_tabs_that_open_and_close(fg, window):
         window.open_new_tab()
     wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to settle")
     bar.repaint()
-    xs = []
-    bar.pill.valueChanged.connect(lambda *_: xs.append(bar.pill_now().x()))
+    frames = []
+    bar.pill.valueChanged.connect(lambda *_: frames.append((bar.pill_now(), bar.pill_rect(bar.count() - 1))))
     window.open_new_tab()  # the tabs get narrower
-    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to arrive")
-    assert len(xs) > 2 and all(b >= a - 0.01 for a, b in zip(xs, xs[1:]))  # only forward
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to grow in")
+    assert len(frames) > 2 and all(abs(now.center().x() - tab.center().x()) < 0.5 for now, tab in frames)  # on it at once
+    assert [now.width() for now, _ in frames] == sorted(now.width() for now, _ in frames)  # growing
     assert bar.pill_now() == bar.pill_rect(bar.currentIndex()) == bar.pill_rect(bar.count() - 1)
     window.close_tab(window.current_tab())
     wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to arrive")
@@ -275,3 +276,21 @@ def test_address_bar_icons_sit_in_the_middle_of_its_round_ends(fg, window, qapp)
         centre = button.geometry().center()
         assert min(centre.x() + 0.5, bar.width() - centre.x() - 0.5) == pytest.approx(half, abs=1.5)
         assert centre.y() + 0.5 == pytest.approx(half, abs=1)
+
+
+def test_claude_the_panels_and_new_tabs_follow_the_theme(fg, window):
+    """(The Claude panel, the VPN and notes panels kept the default theme's greys; a new tab flashed white.)"""
+    window.show()
+    window.toggle_agent_panel(True)
+    try:
+        window.settings.set("ui_theme", "ember")
+        window.apply_theme()
+        base = fg.THEMES["ember"][1]
+        assert fg.P.FRAME == base and fg.P.PANEL == fg._mix("#ffffff", base, .06) and fg.P.TOOLBAR == fg._mix("#ffffff", base, .045)
+        assert f"#Panel {{ background: {fg.P.PANEL}" in fg.QApplication.instance().styleSheet()  # VPN, notes, ...
+        assert f"#AgentPanel {{ background: {fg.P.TOOLBAR}" in window.agent_panel.styleSheet()
+        window.open_new_tab()
+        assert window.current_tab().page.backgroundColor() == QColor(fg.P.TOOLBAR)  # before the page paints: no flash
+    finally:
+        window.settings.set("ui_theme", fg.DEFAULT_THEME)
+        window.apply_theme()

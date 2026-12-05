@@ -92,6 +92,10 @@ for (const type of ['keydown', 'keydown', 'keyup']) h.dispatchEvent(new Keyboard
     wait_until(lambda: settings.get("ui_custom")["glow"][1] != before, 5, "the keyboard's colour")
     assert QColor(settings.get("ui_custom")["glow"][1]).hsvHue() != QColor(before).hsvHue()
     assert run_js(tab.page, "document.querySelector('#hue').tabIndex === 0 && document.querySelector('#sv').getAttribute('aria-valuetext')")
+    before = settings.get("ui_custom")["glow"][1]  # a key held while focus moves on: still saved
+    run_js(tab.page, """{const h = document.querySelector('#sv'); h.focus();
+h.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', shiftKey: true, bubbles: true})); h.blur();} 1""")
+    wait_until(lambda: settings.get("ui_custom")["glow"][1] != before, 5, "the colour saved on blur")
     run_js(tab.page, "document.querySelector('.theme[data-theme=dusk]').click(); 1")
     assert poll_js(tab.page, "document.querySelector('#custom').inert")
 

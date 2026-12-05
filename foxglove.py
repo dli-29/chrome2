@@ -8004,16 +8004,20 @@ function drag(el, move) {
 const at = (e, el) => { const r = el.getBoundingClientRect(); return [clamp01((e.clientX - r.left) / r.width), clamp01((e.clientY - r.top) / r.height)]; };
 drag($("#sv"), (e, save) => { const [x, y] = at(e, $("#sv")); hsv[1] = x; hsv[2] = 1 - y; pick(hsvHex(...hsv), save); });
 drag($("#hue"), (e, save) => { hsv[0] = at(e, $("#hue"))[0] * 359.9; pick(hsvHex(...hsv), save); });
-// arrow keys nudge the colour (Shift: bigger steps); it's saved when the key comes up
+// arrow keys nudge the colour (Shift: bigger steps); it's saved when the key comes up or focus moves on
 function keys(el, nudge) {
   const step = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]};
+  let pending = false;
+  const save = () => { if (pending) { pending = false; pick(hsvHex(...hsv), true); } };
   el.addEventListener("keydown", (e) => {
     if (!step[e.key]) return;
     e.preventDefault();
     nudge(...step[e.key], e.shiftKey ? 10 : 2);
+    pending = true;
     pick(hsvHex(...hsv), false);
   });
-  el.addEventListener("keyup", (e) => { if (step[e.key]) pick(hsvHex(...hsv), true); });
+  el.addEventListener("keyup", (e) => { if (step[e.key]) save(); });
+  el.addEventListener("blur", save);  // (focus moved on before the key came up)
 }
 keys($("#sv"), (dx, dy, n) => { hsv[1] = clamp01(hsv[1] + dx * n / 100); hsv[2] = clamp01(hsv[2] + dy * n / 100); });
 keys($("#hue"), (dx, dy, n) => { hsv[0] = Math.min(359.9, Math.max(0, hsv[0] + (dx || dy) * n * 2)); });

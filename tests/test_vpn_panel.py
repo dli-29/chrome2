@@ -58,3 +58,16 @@ def test_notes_panel_stays_open_and_keeps_its_text(window, fg):
     assert fg.Settings(window.settings.path).get("notes") == "buy milk"  # on disk: still there after a restart
     window.notes_button.click()  # and it opens with the saved text
     assert window.findChild(fg.NotesPanel).edit.toPlainText() == "buy milk"
+
+
+def test_a_check_that_ends_after_the_panel_closed_changes_nothing(window, fg):
+    """(The panel slides away first: a reachable answer then must not save the VPN and restart.)"""
+    window.show()
+    window.vpn_button.click()
+    panel = window.findChild(fg.VpnPanel)
+    before = window.settings.get("vpn")
+    cfg = fg.sanitize_vpn({"mode": "custom", "type": "http", "host": "127.0.0.1", "port": 9})
+    panel.close()
+    assert panel.leaving
+    panel._after_probe(cfg, True)
+    assert window.settings.get("vpn") == before and not window.restart_request.get("requested")

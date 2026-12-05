@@ -7758,6 +7758,7 @@ input[type=text]::placeholder { color: var(--text-3); }
   transition: transform .2s var(--ease); }
 .hue .knob { top: 50%; }
 .dragging .knob { transform: scale(1.25); }
+.sv:focus-visible, .hue:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .side { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
 .hexrow { display: flex; align-items: center; gap: 8px; }
 .hexrow i { flex: none; width: 30px; height: 30px; border-radius: 8px; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
@@ -7796,9 +7797,9 @@ input[type=text]::placeholder { color: var(--text-3); }
         <button type="button" class="chip" data-custom="2"><i></i>Glow 3</button><button type="button" class="chip" data-custom="accent"><i></i>Accent</button>
       </div>
       <div class="picker">
-        <div class="sv" id="sv" aria-label="Saturation and brightness"><b class="knob"></b></div>
+        <div class="sv" id="sv" tabindex="0" role="slider" aria-label="Saturation and brightness (arrow keys)"><b class="knob"></b></div>
         <div class="side">
-          <div class="hue" id="hue" aria-label="Hue"><b class="knob"></b></div>
+          <div class="hue" id="hue" tabindex="0" role="slider" aria-label="Hue" aria-valuemin="0" aria-valuemax="360"><b class="knob"></b></div>
           <div class="hexrow"><i></i><input type="text" id="hex" maxlength="7" spellcheck="false" aria-label="Hex colour"></div>
           <div class="presets" id="presets"></div>
         </div>
@@ -7959,6 +7960,8 @@ function drawPicker(hex) {
   sv.left = hsv[1] * 100 + "%"; sv.top = (1 - hsv[2]) * 100 + "%"; sv.setProperty("--c", hex);
   hue.left = hsv[0] / 3.6 + "%"; hue.setProperty("--c", `hsl(${hsv[0]} 100% 50%)`);
   $(".hexrow i").style.setProperty("--c", hex);
+  $("#hue").setAttribute("aria-valuenow", Math.round(hsv[0]));
+  $("#sv").setAttribute("aria-valuetext", `${hex}: saturation ${Math.round(hsv[1] * 100)}%, brightness ${Math.round(hsv[2] * 100)}%`);
   if (document.activeElement !== $("#hex")) $("#hex").value = hex;
   $$(".chip").forEach((chip) => {
     chip.setAttribute("aria-pressed", String(chip.dataset.custom === slot));
@@ -8001,6 +8004,19 @@ function drag(el, move) {
 const at = (e, el) => { const r = el.getBoundingClientRect(); return [clamp01((e.clientX - r.left) / r.width), clamp01((e.clientY - r.top) / r.height)]; };
 drag($("#sv"), (e, save) => { const [x, y] = at(e, $("#sv")); hsv[1] = x; hsv[2] = 1 - y; pick(hsvHex(...hsv), save); });
 drag($("#hue"), (e, save) => { hsv[0] = at(e, $("#hue"))[0] * 359.9; pick(hsvHex(...hsv), save); });
+// arrow keys nudge the colour (Shift: bigger steps); it's saved when the key comes up
+function keys(el, nudge) {
+  const step = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]};
+  el.addEventListener("keydown", (e) => {
+    if (!step[e.key]) return;
+    e.preventDefault();
+    nudge(...step[e.key], e.shiftKey ? 10 : 2);
+    pick(hsvHex(...hsv), false);
+  });
+  el.addEventListener("keyup", (e) => { if (step[e.key]) pick(hsvHex(...hsv), true); });
+}
+keys($("#sv"), (dx, dy, n) => { hsv[1] = clamp01(hsv[1] + dx * n / 100); hsv[2] = clamp01(hsv[2] + dy * n / 100); });
+keys($("#hue"), (dx, dy, n) => { hsv[0] = Math.min(359.9, Math.max(0, hsv[0] + (dx || dy) * n * 2)); });
 function typed(save) {
   const v = $("#hex").value.trim().toLowerCase(), hex = v.startsWith("#") ? v : "#" + v;
   if (/^#[0-9a-f]{6}$/.test(hex)) { hsv = hexHsv(hex); pick(hex, save); }
@@ -8556,7 +8572,7 @@ class TabClose(QAbstractButton):
             bar.tabCloseRequested.emit(index)
 
     def hitButton(self, pos: QPoint) -> bool:
-        return pos.x() < self.SIZE
+        return QRect(0, 0, self.SIZE, self.SIZE).contains(pos)
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
@@ -8729,8 +8745,7 @@ class TabBar(QTabBar):
         self.update()
 
     def _glide(self, index: int) -> None:
-        start = self.pill_now() if self.pill.state() == QVariantAnimation.State.Running else self._last_pill
-        end = self.pill_rect(index)
+        start, end = self._last_pill, self.pill_rect(index)  # (from where it was last drawn: mid-glide too)
         if start.isNull() or end.isNull() or start == end:
             return
         self.pill.stop()
@@ -11439,6 +11454,8 @@ class VpnPanel(Panel):
         threading.Thread(target=probe, daemon=True).start()
 
     def _after_probe(self, cfg: dict, reachable: bool) -> None:
+        if self.leaving:  # closed while the check ran (the panel is still sliding away)
+            return
         if not reachable:
             self.apply_button.setEnabled(True)
             name = VPN_PRESETS[cfg["mode"]]["label"] if cfg["mode"] in VPN_PRESETS else "your proxy server"

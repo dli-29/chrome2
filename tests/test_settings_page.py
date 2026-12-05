@@ -85,6 +85,13 @@ at('pointerdown', 0.1, 0.1); at('pointermove', 0.5, 0.5); at('pointerup', 0.99, 
     glow = QColor(settings.get("ui_custom")["glow"][1])
     assert glow.valueF() > 0.95 and glow.hsvSaturationF() > 0.9  # top right: bright and saturated
     assert settings.get("ui_custom")["accent"] == "#33aa77"
+    # the keyboard: arrows on the hue bar turn the hue, and it's saved when the key comes up
+    before = settings.get("ui_custom")["glow"][1]
+    run_js(tab.page, """{const h = document.querySelector('#hue'); h.focus();
+for (const type of ['keydown', 'keydown', 'keyup']) h.dispatchEvent(new KeyboardEvent(type, {key: 'ArrowRight', shiftKey: true, bubbles: true}));} 1""")
+    wait_until(lambda: settings.get("ui_custom")["glow"][1] != before, 5, "the keyboard's colour")
+    assert QColor(settings.get("ui_custom")["glow"][1]).hsvHue() != QColor(before).hsvHue()
+    assert run_js(tab.page, "document.querySelector('#hue').tabIndex === 0 && document.querySelector('#sv').getAttribute('aria-valuetext')")
     run_js(tab.page, "document.querySelector('.theme[data-theme=dusk]').click(); 1")
     assert poll_js(tab.page, "document.querySelector('#custom').inert")
 
@@ -194,6 +201,38 @@ def test_the_pill_follows_tabs_that_open_and_close(fg, window):
     window.close_tab(window.current_tab())
     wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to arrive")
     assert bar.pill_now() == bar.pill_rect(bar.currentIndex()) and bar.property("sliding") is False
+
+
+def test_a_second_switch_mid_glide_starts_where_the_pill_is(fg, window):
+    """(It used to start from a point toward the new tab: the pill jumped.)"""
+    window.resize(900, 600)
+    window.show()
+    bar = window.tab_bar
+    for _ in range(2):
+        window.open_new_tab()
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to settle")
+    bar.repaint()
+    bar.setCurrentIndex(0)
+    spin(0.08)
+    bar.repaint()
+    drawn = bar._last_pill
+    bar.setCurrentIndex(1)
+    assert bar.pill_now() == drawn
+
+
+def test_releasing_off_the_close_button_cancels(fg, window):
+    from PyQt6.QtTest import QTest
+    window.show()
+    window.open_new_tab()
+    bar = window.tab_bar
+    spin(0.1)
+    closed = []
+    bar.tabCloseRequested.connect(closed.append)
+    button = bar.tabButton(0, bar.ButtonPosition.RightSide)
+    for off in (fg.QPoint(-6, 10), fg.QPoint(10, 40), fg.QPoint(25, 10)):  # left, below, the margin on its right
+        QTest.mousePress(button, fg.Qt.MouseButton.LeftButton, pos=fg.QPoint(10, 10))
+        QTest.mouseRelease(button, fg.Qt.MouseButton.LeftButton, pos=off)
+    assert closed == []
 
 
 def test_tab_contents_are_centred_in_the_pill(fg, window):

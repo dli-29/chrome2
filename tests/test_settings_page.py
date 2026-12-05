@@ -66,13 +66,39 @@ def test_the_page_changes_settings_and_the_window_follows(fg, window, settings_p
     assert fg.P.ACCENT in qapp.styleSheet()
     assert poll_js(tab.page, "document.querySelector('.theme[aria-checked=true]').dataset.theme") == "ember"
     # custom colours
-    run_js(tab.page, """document.querySelector('.theme[data-theme=custom]').click();
-const i = document.querySelector('[data-custom=accent]'); i.value = '#33aa77'; i.dispatchEvent(new Event('change')); 1""")
+    run_js(tab.page, "document.querySelector('.theme[data-theme=custom]').click(); 1")
+    assert poll_js(tab.page, "document.querySelector('#custom').classList.contains('open') && !document.querySelector('#custom').inert")
+    run_js(tab.page, """document.querySelector('.chip[data-custom=accent]').click();
+const i = document.querySelector('#hex'); i.value = '33AA77'; i.dispatchEvent(new Event('change')); 1""")
     wait_until(lambda: fg.P.ACCENT == "#33aa77", 5, "the custom accent")
     assert settings.get("ui_theme") == "custom" and settings.get("ui_custom")["accent"] == "#33aa77"
     assert poll_js(tab.page, "getComputedStyle(document.querySelector('.theme.custom .swatch')).getPropertyValue('--a')"
                              ".trim() === '#33aa77'")  # the Custom tile shows the new colours
     assert fg.P.ON_ACCENT == "#ffffff"  # (a dark accent gets light text)
+    # a preset, then a drag across the colour square, change the chosen glow
+    run_js(tab.page, "document.querySelector('.chip[data-custom=\"1\"]').click(); document.querySelector('#presets button').click(); 1")
+    wait_until(lambda: settings.get("ui_custom")["glow"][1] == "#6d7cff", 5, "the preset")
+    run_js(tab.page, """{const sv = document.querySelector('#sv'), r = sv.getBoundingClientRect();
+const at = (type, x, y) => sv.dispatchEvent(new PointerEvent(type, {pointerId: 1, bubbles: true, clientX: r.left + x * r.width, clientY: r.top + y * r.height}));
+at('pointerdown', 0.1, 0.1); at('pointermove', 0.5, 0.5); at('pointerup', 0.99, 0.01);} 1""")
+    wait_until(lambda: settings.get("ui_custom")["glow"][1] not in ("#6d7cff",), 5, "the dragged colour")
+    glow = QColor(settings.get("ui_custom")["glow"][1])
+    assert glow.valueF() > 0.95 and glow.hsvSaturationF() > 0.9  # top right: bright and saturated
+    assert settings.get("ui_custom")["accent"] == "#33aa77"
+    run_js(tab.page, "document.querySelector('.theme[data-theme=dusk]').click(); 1")
+    assert poll_js(tab.page, "document.querySelector('#custom').inert")
+
+
+def test_the_rail_scrolls_to_the_section(fg, window, settings_page):
+    """(Clicking a section in the rail did nothing: the link loaded the page again.)"""
+    tab = open_settings(window)
+    run_js(tab.page, "window.__same = 1; document.querySelector('#nav a[href=\"#network\"]').click(); 1")
+    assert poll_js(tab.page, "Math.abs(document.querySelector('#network').getBoundingClientRect().top - 28) < 4"
+                             " || innerHeight + scrollY >= document.documentElement.scrollHeight - 2", timeout=5)
+    assert run_js(tab.page, "window.__same === 1 && document.querySelector('#nav a[aria-current=true]').hash") == "#network"
+    assert not tab.url().hasFragment()
+    run_js(tab.page, "document.querySelector('#nav a[href=\"#appearance\"]').click(); 1")
+    assert poll_js(tab.page, "scrollY < 12 && document.querySelector('#nav a[aria-current=true]').hash === '#appearance'", timeout=5)
 
 
 def test_buttons_open_the_windows_dialogs(fg, window, settings_page, monkeypatch):

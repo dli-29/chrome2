@@ -7727,12 +7727,45 @@ input[type=text]::placeholder { color: var(--text-3); }
 .theme[aria-checked="true"] .swatch { box-shadow: 0 0 0 2px var(--base), 0 0 0 4px var(--accent), 0 8px 18px -8px rgba(0,0,0,.6); }
 .theme.custom .swatch { background: conic-gradient(from 200deg, var(--c1), var(--c2), var(--c3), var(--c1)); }
 .theme.custom .swatch i { display: none; }
-.custom-colors { display: flex; flex-wrap: wrap; gap: 18px; padding-top: 2px; }
-.custom-colors[hidden] { display: none; }
-.custom-colors label { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12.5px; cursor: pointer; }
-input[type=color] { appearance: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
-input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
-input[type=color]::-webkit-color-swatch { border: 2px solid rgba(255,255,255,.25); border-radius: 50%; }
+
+/* the custom colours: a card that unfolds from under the Custom tile */
+.custom-panel { display: grid; grid-template-rows: 0fr; margin-top: -14px; opacity: 0; transform: translateY(-12px) scale(.97);
+  transform-origin: var(--ox, 90%) 0; transition: grid-template-rows .5s var(--ease), margin .5s var(--ease), opacity .22s,
+  transform .5s var(--ease); }
+.custom-panel.open { grid-template-rows: 1fr; margin-top: 0; opacity: 1; transform: none; transition: grid-template-rows .5s var(--ease),
+  margin .5s var(--ease), opacity .35s .05s, transform .55s var(--ease); }
+.custom-panel > div { min-height: 0; overflow: hidden; }
+.custom-card { position: relative; margin-top: 8px; padding: 14px; border-radius: 14px; display: grid; gap: 14px;
+  background: color-mix(in srgb, var(--base), white 7%); box-shadow: 0 0 0 1px var(--line); }
+.custom-card::before { content: ""; position: absolute; top: -6px; left: var(--ox, 90%); width: 12px; height: 12px; margin-left: -6px;
+  background: inherit; border-radius: 2px; box-shadow: -1px -1px 0 0 var(--line); transform: rotate(45deg); transition: left .4s var(--ease); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border: 0; border-radius: 999px; font: inherit;
+  font-size: 12.5px; color: var(--text-2); background: rgba(255,255,255,.06); cursor: pointer;
+  transition: background .2s, color .2s, box-shadow .3s var(--ease); }
+.chip i { width: 20px; height: 20px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.25);
+  transition: transform .35s var(--ease), background .2s; }
+.chip:hover { background: rgba(255,255,255,.1); color: var(--text); }
+.chip[aria-pressed="true"] { color: var(--text); background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.chip[aria-pressed="true"] i { transform: scale(1.15); }
+.picker { display: grid; grid-template-columns: minmax(0, 1fr) 196px; gap: 14px; }
+.sv { position: relative; height: 148px; border-radius: 10px; cursor: crosshair; touch-action: none;
+  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(var(--h, 0) 100% 50%)); }
+.hue { position: relative; height: 14px; margin: 4px 0; border-radius: 7px; cursor: pointer; touch-action: none;
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+.knob { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: var(--c);
+  border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 2px 6px rgba(0,0,0,.45); pointer-events: none;
+  transition: transform .2s var(--ease); }
+.hue .knob { top: 50%; }
+.dragging .knob { transform: scale(1.25); }
+.side { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+.hexrow { display: flex; align-items: center; gap: 8px; }
+.hexrow i { flex: none; width: 30px; height: 30px; border-radius: 8px; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
+.hexrow input { min-width: 0; flex: 1; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.presets { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.presets button { aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: var(--c); cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); transition: transform .25s var(--ease); }
+.presets button:hover { transform: scale(1.18); }
 
 .saved { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px); opacity: 0; padding: 8px 14px; border-radius: 10px;
   background: #2e2b3a; color: var(--text); box-shadow: 0 10px 28px -10px rgba(0,0,0,.7); font-size: 13px;
@@ -7757,10 +7790,20 @@ input[type=color]::-webkit-color-swatch { border: 2px solid rgba(255,255,255,.25
   <div class="row stack">
     <div class="text"><b>Theme</b><span>The colours of the window frame, its moving glow and the accent.</span></div>
     <div class="themes" id="themes" role="radiogroup" aria-label="Theme"></div>
-    <div class="custom-colors" id="custom" hidden>
-      <label><input type="color" data-custom="0"> Glow 1</label><label><input type="color" data-custom="1"> Glow 2</label>
-      <label><input type="color" data-custom="2"> Glow 3</label><label><input type="color" data-custom="accent"> Accent</label>
-    </div>
+    <div class="custom-panel" id="custom" inert><div><div class="custom-card">
+      <div class="chips" role="group" aria-label="Colour to change">
+        <button type="button" class="chip" data-custom="0"><i></i>Glow 1</button><button type="button" class="chip" data-custom="1"><i></i>Glow 2</button>
+        <button type="button" class="chip" data-custom="2"><i></i>Glow 3</button><button type="button" class="chip" data-custom="accent"><i></i>Accent</button>
+      </div>
+      <div class="picker">
+        <div class="sv" id="sv" aria-label="Saturation and brightness"><b class="knob"></b></div>
+        <div class="side">
+          <div class="hue" id="hue" aria-label="Hue"><b class="knob"></b></div>
+          <div class="hexrow"><i></i><input type="text" id="hex" maxlength="7" spellcheck="false" aria-label="Hex colour"></div>
+          <div class="presets" id="presets"></div>
+        </div>
+      </div>
+    </div></div></div>
   </div>
   <label class="row"><span class="text"><b>Website appearance</b><span id="appearance-note">Light or dark, for sites that offer both.</span></span>
     <select data-key="website_appearance"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Follow the system</option></select></label>
@@ -7860,12 +7903,12 @@ function update(state) {
   S = Object.assign(S, state);
   paint(S.theme);
   $$(".theme").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.theme === S.ui_theme)));
-  $("#custom").hidden = S.ui_theme !== "custom";
+  const panel = $("#custom"), open = S.ui_theme === "custom";
+  panel.classList.toggle("open", open);
+  panel.inert = !open;
   swatch($(".theme.custom"), {base: S.themes[0].base, ...S.custom});
-  $$("[data-custom]").forEach((input) => {
-    const k = input.dataset.custom;
-    input.value = k === "accent" ? S.custom.accent : S.custom.glow[+k];
-  });
+  if (!dragging) { draft = null; showPicker(); }
+  aim();
   for (const el of $$("[data-key]")) {
     const v = S.values[el.dataset.key];
     if (el.type === "checkbox") el.checked = !!v;
@@ -7883,26 +7926,101 @@ async function set(key, value, message) {
   catch (e) { say(e.message); update(await api({action: "state"})); }
 }
 function choose(key, t) {
-  paint(key === "custom" ? {base: S.themes[0].base, glow: S.custom.glow, accent: S.custom.accent} : t);
+  paint(key === "custom" ? {base: S.themes[0].base, ...custom()} : t);
   set("ui_theme", key);
 }
-function customValue() {
-  const glow = [0, 1, 2].map((i) => $(`[data-custom="${i}"]`).value);
-  return {glow, accent: $('[data-custom="accent"]').value};
+
+// the custom colour picker: a saturation/brightness square, a hue bar, hex and presets for the chosen chip
+const PRESETS = ["#6d7cff", "#c86be0", "#ff8a5c", "#ffb36b", "#ffd166", "#7ae582",
+                 "#2ec4b6", "#4cc9f0", "#4361ee", "#b9a3ff", "#f72585", "#f6f4fb"];
+let draft = null, slot = "0", hsv = [0, 0, 0], dragging = false;
+const custom = () => draft || {glow: [...S.custom.glow], accent: S.custom.accent};
+const colourOf = (c, k) => k === "accent" ? c.accent : c.glow[+k];
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+function hsvHex(h, s, v) {
+  const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return "#" + [f(5), f(3), f(1)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
 }
+function hexHsv(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const v = Math.max(r, g, b), d = v - Math.min(r, g, b);
+  const h = !d ? 0 : v === r ? ((g - b) / d + 6) % 6 : v === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, v ? d / v : 0, v];
+}
+function showPicker() {
+  const hex = colourOf(custom(), slot);
+  if (hsvHex(...hsv) !== hex) hsv = hexHsv(hex);
+  drawPicker(hex);
+}
+function drawPicker(hex) {
+  const panel = $("#custom"), c = custom();
+  panel.style.setProperty("--h", hsv[0]);
+  const sv = $("#sv .knob").style, hue = $("#hue .knob").style;
+  sv.left = hsv[1] * 100 + "%"; sv.top = (1 - hsv[2]) * 100 + "%"; sv.setProperty("--c", hex);
+  hue.left = hsv[0] / 3.6 + "%"; hue.setProperty("--c", `hsl(${hsv[0]} 100% 50%)`);
+  $(".hexrow i").style.setProperty("--c", hex);
+  if (document.activeElement !== $("#hex")) $("#hex").value = hex;
+  $$(".chip").forEach((chip) => {
+    chip.setAttribute("aria-pressed", String(chip.dataset.custom === slot));
+    chip.style.setProperty("--c", colourOf(c, chip.dataset.custom));
+  });
+}
+function pick(hex, save) {
+  const c = custom();
+  if (slot === "accent") c.accent = hex; else c.glow[+slot] = hex;
+  draft = c;
+  const t = {base: S.themes[0].base, ...c};
+  paint(t);
+  swatch($(".theme.custom"), t);
+  drawPicker(hex);
+  if (save) set("ui_custom", c);
+}
+function aim() {  // the card's notch points at the Custom tile
+  const tile = $(".theme.custom"), panel = $("#custom");
+  if (!tile) return;
+  const t = tile.getBoundingClientRect(), p = panel.getBoundingClientRect();
+  panel.style.setProperty("--ox", (t.left + t.width / 2 - p.left) + "px");
+}
+function drag(el, move) {
+  el.addEventListener("pointerdown", (e) => {
+    try { el.setPointerCapture(e.pointerId); } catch {}  // (fails for a pointer the page made up)
+    el.classList.add("dragging");
+    dragging = true;
+    move(e, false);
+    const onMove = (e) => move(e, false);
+    const onUp = (e) => {
+      el.removeEventListener("pointermove", onMove); el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
+      el.classList.remove("dragging");
+      dragging = false;
+      move(e, true);
+    };
+    el.addEventListener("pointermove", onMove); el.addEventListener("pointerup", onUp); el.addEventListener("pointercancel", onUp);
+  });
+}
+const at = (e, el) => { const r = el.getBoundingClientRect(); return [clamp01((e.clientX - r.left) / r.width), clamp01((e.clientY - r.top) / r.height)]; };
+drag($("#sv"), (e, save) => { const [x, y] = at(e, $("#sv")); hsv[1] = x; hsv[2] = 1 - y; pick(hsvHex(...hsv), save); });
+drag($("#hue"), (e, save) => { hsv[0] = at(e, $("#hue"))[0] * 359.9; pick(hsvHex(...hsv), save); });
+function typed(save) {
+  const v = $("#hex").value.trim().toLowerCase(), hex = v.startsWith("#") ? v : "#" + v;
+  if (/^#[0-9a-f]{6}$/.test(hex)) { hsv = hexHsv(hex); pick(hex, save); }
+  else if (save) $("#hex").value = colourOf(custom(), slot);
+}
+$("#hex").addEventListener("input", () => typed(false));
+$("#hex").addEventListener("change", () => typed(true));
+$("#hex").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#hex").blur(); });
+$("#presets").replaceChildren(...PRESETS.map((hex) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.title = hex; b.style.setProperty("--c", hex);
+  b.addEventListener("click", () => { hsv = hexHsv(hex); pick(hex, true); });
+  return b;
+}));
+for (const chip of $$(".chip")) chip.addEventListener("click", () => { slot = chip.dataset.custom; showPicker(); });
 
 $("#engines").replaceChildren(...S.engines.map((name) => new Option(name, name)));
 for (const el of $$("[data-key]")) {
   el.addEventListener("change", () => set(el.dataset.key, el.type === "checkbox" ? el.checked : el.value,
                                           el.type === "text" ? "Home page saved" : ""));
-}
-for (const input of $$("[data-custom]")) {
-  input.addEventListener("input", () => {
-    const t = {base: S.themes[0].base, ...customValue()};
-    paint(t);
-    swatch($(".theme.custom"), t);
-  });
-  input.addEventListener("change", () => set("ui_custom", customValue()));
 }
 for (const el of $$("[data-command]")) {
   el.addEventListener("click", async () => {
@@ -7914,8 +8032,19 @@ async function refresh() { if (!document.hidden) update(await api({action: "stat
 addEventListener("focus", refresh);
 document.addEventListener("visibilitychange", refresh);
 
-// the rail's pill follows the section you're reading
+// the rail's pill follows the section you're reading; a click glides there (the link itself would load the page again)
 const links = $$("#nav a"), pill = $("#pill");
+let markedUntil = 0;
+for (const link of links) {
+  link.addEventListener("click", (e) => {
+    e.preventDefault();
+    const section = document.getElementById(link.hash.slice(1));
+    scrollTo({top: section.getBoundingClientRect().top + scrollY - 28, behavior: "smooth"});
+    mark(section.id);
+    markedUntil = performance.now() + 1200;
+  });
+}
+addEventListener("wheel", () => { markedUntil = 0; }, {passive: true});
 function mark(id) {
   const link = links.find((a) => a.hash === "#" + id) || links[0];
   links.forEach((a) => a.setAttribute("aria-current", String(a === link)));
@@ -7923,6 +8052,7 @@ function mark(id) {
   pill.style.height = link.offsetHeight + "px";
 }
 function onScroll() {
+  if (performance.now() < markedUntil) return;
   const sections = $$("main section");
   let current = sections[0].id;
   for (const s of sections) if (s.getBoundingClientRect().top < innerHeight * 0.3) current = s.id;
@@ -7930,7 +8060,7 @@ function onScroll() {
   mark(current);
 }
 addEventListener("scroll", onScroll, {passive: true});
-addEventListener("resize", onScroll);
+addEventListener("resize", () => { onScroll(); aim(); });
 render();
 onScroll();
 </script>

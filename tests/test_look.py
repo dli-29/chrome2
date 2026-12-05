@@ -44,10 +44,10 @@ def test_the_browser_is_called_chrome_2(fg, window):
     assert window.windowTitle() == "Chrome 2"  # the New Tab page
     assert window.act_about.text() == "About Chrome 2"
     texts = _texts(window)
-    for factory in (fg.SettingsDialog, fg.ExtensionsDialog):
-        dialog = factory(window)
-        texts += _texts(dialog)
-        dialog.deleteLater()
+    dialog = fg.ExtensionsDialog(window)
+    texts += _texts(dialog)
+    dialog.deleteLater()
+    texts.append(fg.SettingsPage(window.settings).render())
     assert not [t for t in texts if "Foxglove" in t]
     joined = "\n".join(texts)
     assert "Open previous tabs when Chrome 2 starts" in joined and "Hide pages when Chrome 2 isn't in focus" in joined
@@ -441,9 +441,14 @@ def test_privacy_screen_covers_windows_while_the_app_is_in_the_background(fg, wi
 def test_privacy_screen_setting(fg, window, qapp):
     shield, settings = window.privacy_screen, window.settings
     assert settings.get("privacy_screen") is True
-    dialog = fg.SettingsDialog(window)
-    box = dialog.privacy_screen
-    assert box.text() == "Hide pages when Chrome 2 isn't in focus" and box.isChecked()
+    page = fg.SettingsPage(settings)
+    assert "Hide pages when Chrome 2 isn't in focus" in page.render()
+
+    class Box:  # the page's switch
+        @staticmethod
+        def setChecked(on: bool) -> None:
+            assert page._handle({"action": "set", "key": "privacy_screen", "value": on})["values"]["privacy_screen"] is on
+    box = Box
     try:
         box.setChecked(False)
         assert settings.get("privacy_screen") is False
@@ -462,8 +467,6 @@ def test_privacy_screen_setting(fg, window, qapp):
         window.close_now()  # quitting while covered
         spin(0.2)
     finally:
-        if not sip.isdeleted(dialog):  # (closing the window took it along)
-            dialog.deleteLater()
         set_app_state(qapp, ACTIVE)
 
 

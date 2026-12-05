@@ -8575,6 +8575,10 @@ class TabBar(QTabBar):
     newTabRequested = pyqtSignal()
     audioClicked = pyqtSignal(int)
     dragFinished = pyqtSignal(object, int)  # the tab that was pressed (maybe dragged), and where it started
+    # A tab dragged down onto the page, to open it in a split view (like cmux): the tab, the tab that was current
+    # before the press, and the cursor (global; None once it's back on the strip). pageDrop: let go there.
+    pageDrag = pyqtSignal(object, object, object)
+    pageDrop = pyqtSignal(object, object, object)
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -8781,7 +8785,8 @@ class TabBar(QTabBar):
                 return
             if index >= 0:
                 self._press = {"tab": self.tabData(index), "index": index, "x": pos.x(),
-                               "left": self.tabRect(self.unit(index)[0]).left(), "dragging": False}
+                               "left": self.tabRect(self.unit(index)[0]).left(), "dragging": False,
+                               "before": self.tabData(self.currentIndex()), "page": False}
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
@@ -8791,10 +8796,20 @@ class TabBar(QTabBar):
             super().mouseMoveEvent(event)
             return
         x = event.position().x()
+        start, end = self.unit(index)
+        if end == start and not getattr(press["tab"], "pinned", False):
+            onto_page = event.position().y() > self.height() + 12
+            if onto_page and not press["page"]:  # the tab goes back to its place in the strip
+                super().mouseMoveEvent(QMouseEvent(event.type(), QPointF(press["x"], self.height() / 2), event.globalPosition(),
+                                                   event.button(), event.buttons(), event.modifiers()))
+            if onto_page or press["page"]:
+                press["page"] = onto_page
+                self.pageDrag.emit(press["tab"], press["before"], event.globalPosition().toPoint() if onto_page else None)
+                if onto_page:
+                    return
         if self.pill.state() == QVariantAnimation.State.Running and abs(x - press["x"]) >= QApplication.startDragDistance():
             self.pill.stop()  # a drag: Qt draws the moving tab itself
             self._sliding(False)
-        start, end = self.unit(index)
         if end > start:  # a split view: both tabs move, a step at a time (Qt only drags single tabs)
             if press["dragging"] or abs(x - press["x"]) >= QApplication.startDragDistance():
                 press["dragging"] = True
@@ -8840,6 +8855,8 @@ class TabBar(QTabBar):
         press = self._press if event.button() == Qt.MouseButton.LeftButton else None
         if press is not None:
             self._press = None
+            if press["page"]:
+                self.pageDrop.emit(press["tab"], press["before"], event.globalPosition().toPoint())
         super().mouseReleaseEvent(event)
         if press is not None and self.index_of(press["tab"]) not in (-1, press["index"]):
             self.dragFinished.emit(press["tab"], press["index"])
@@ -9494,6 +9511,7 @@ class ContentArea(QWidget):
         self.bubble = StatusBubble(self)
         self.loading_bar = LoadingBar(self)
         self.toast = Toast(self)
+        self.drop_zone = DropZone(self)
         self.corners = [CardCorner(self, c) for c in (Qt.Corner.TopLeftCorner, Qt.Corner.TopRightCorner,
                                                       Qt.Corner.BottomLeftCorner, Qt.Corner.BottomRightCorner)]
 
@@ -9506,6 +9524,88 @@ class ContentArea(QWidget):
             self.bubble.move(4, self.height() - self.bubble.height() - 4)
         if self.toast.isVisible():
             self.toast.move(self.toast._top_right())
+        if self.drop_zone.isVisible():
+            self.drop_zone.setGeometry(self.rect())
+            self.drop_zone.glide.setEndValue(self.drop_zone.target(self.drop_zone.side or "left"))
+
+
+class DropZone(QWidget):
+    """Where a tab dragged onto the page will open: an accent outline that grows in and glides between the halves."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+        self.side = ""
+        self.opacity = 0.0
+        self.glide = QVariantAnimation(self)
+        self.glide.setDuration(320)
+        self.glide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.glide.valueChanged.connect(lambda *_: self.update())
+        self.fade = QVariantAnimation(self)
+        self.fade.setDuration(200)
+        self.fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.fade.valueChanged.connect(self._set_opacity)
+        self.fade.finished.connect(lambda: self.hide() if not self.side else None)
+
+    def _set_opacity(self, value) -> None:
+        self.opacity = float(value)
+        self.update()
+
+    def target(self, side: str) -> QRectF:
+        half = self.width() / 2
+        return QRectF(0 if side == "left" else half, 0, half, self.height()).adjusted(10, 10, -10, -10)
+
+    def now(self) -> QRectF:
+        value = self.glide.currentValue()
+        return value if isinstance(value, QRectF) and not value.isNull() else self.target(self.side or "left")
+
+    def aim(self, side: str) -> None:
+        """Show the zone on the "left" or "right" half, or take it away ("")."""
+        if side == self.side:
+            return
+        if side:
+            self.setGeometry(self.parentWidget().rect())
+            end = self.target(side)
+            start = self.now() if self.isVisible() and self.side else end.adjusted(end.width() * 0.06, end.height() * 0.06,
+                                                                                  -end.width() * 0.06, -end.height() * 0.06)
+            self.side = side
+            self.glide.stop()
+            self.glide.setStartValue(start)
+            self.glide.setEndValue(end)
+            self.glide.start()
+            self.show()
+            self.raise_()
+        else:
+            self.side = ""
+        self.fade.stop()
+        self.fade.setStartValue(self.opacity)
+        self.fade.setEndValue(1.0 if side else 0.0)
+        self.fade.start()
+
+    def paintEvent(self, _event) -> None:
+        rect = self.now()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setOpacity(self.opacity)
+        accent = QColor(P.ACCENT)
+        fill = QColor(accent)
+        fill.setAlpha(46)
+        painter.setPen(QPen(accent, 2))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 14, 14)
+        label = "Open in split view"
+        font = painter.font()
+        font.setPointSizeF(font.pointSizeF() + 1)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        box = QRectF(painter.fontMetrics().boundingRect(label)).adjusted(-14, -8, 14, 8)
+        box.moveCenter(rect.center())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(accent)
+        painter.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        painter.setPen(QColor(P.ON_ACCENT))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
 
 
 class SplitPane(QFrame):
@@ -16515,6 +16615,9 @@ class BrowserWindow(QMainWindow):
         self.tab_bar.tabMoved.connect(lambda *_: self.schedule_session_save())
         self.tab_bar.dragFinished.connect(
             lambda tab, start: QTimer.singleShot(0, lambda: self._normalize_tab_order(tab, start)))
+        self.tab_bar.pageDrag.connect(lambda tab, before, pos: self.content.drop_zone.aim(self._split_side(tab, pos)))
+        self.tab_bar.pageDrop.connect(  # (once the strip has finished its own drag)
+            lambda tab, before, pos: QTimer.singleShot(0, lambda: self._drop_into_split(tab, before, pos)))
         QApplication.instance().focusChanged.connect(self._on_focus_changed)
         self.tab_bar.newTabRequested.connect(self.open_new_tab)
         self.tab_bar.audioClicked.connect(lambda index: self.toggle_mute(self.tab_at(index)))
@@ -17021,6 +17124,27 @@ class BrowserWindow(QMainWindow):
             return self.create_split(active, tab, focus=tab, keep=active)
         new = self.new_tab(self._home_url(), index=self.index_of(tab) + 1, activate=False)
         return self.create_split(tab, new, focus=new, keep=tab)
+
+    def _split_side(self, tab: Tab | None, pos: QPoint | None) -> str:
+        """The half of the page a tab dragged there would open on ("" for none: off the page, or it can't split)."""
+        if pos is None or tab is None or tab.pinned or tab.split is not None or self.index_of(tab) < 0:
+            return ""
+        local = self.content.mapFromGlobal(pos)
+        if not self.content.rect().contains(local):
+            return ""
+        return "left" if local.x() < self.content.width() / 2 else "right"
+
+    def _drop_into_split(self, tab: Tab | None, before: Tab | None, pos: QPoint | None) -> None:
+        """A tab let go on the page: it opens on that half, beside the tab that was shown before (or a New Tab)."""
+        side = self._split_side(tab, pos)
+        self.content.drop_zone.aim("")
+        if not side:
+            return
+        if before is None or before is tab or self.index_of(before) < 0 or before.pinned or before.split is not None:
+            before = None
+        partner = before or self.new_tab(self._home_url(), index=self.index_of(tab) + 1, activate=False)
+        left, right = (tab, partner) if side == "left" else (partner, tab)
+        self.create_split(left, right, focus=tab, keep=partner if before else tab)
 
     def create_split(self, left: Tab, right: Tab, ratio=0.5, focus: Tab | None = None, keep: Tab | None = None,
                      activate: bool = True) -> SplitView | None:

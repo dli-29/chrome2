@@ -87,7 +87,7 @@ try:
     )
     from PyQt6.QtPrintSupport import QPrintDialog, QPrinter
     from PyQt6.QtWidgets import (
-        QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
+        QAbstractButton, QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
         QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
         QMenu, QMenuBar, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter,
         QGraphicsOpacityEffect, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionTab, QTabBar,
@@ -177,7 +177,8 @@ _CAPTURE = {_PT.MediaAudioCapture, _PT.MediaVideoCapture, _PT.MediaAudioVideoCap
 #  Look & feel
 # ══════════════════════════════════════════════════════════════════════════════════════════
 class P:
-    """Ink-dark neutrals (constant) and an accent that follows the colour theme (apply_theme sets the ACCENT_* names)."""
+    """Ink-dark neutrals and an accent, both following the colour theme: apply_theme makes the neutrals tints of the
+    theme's base colour and sets the ACCENT_* names. (The values here are the default theme's.)"""
     FRAME = "#121019"          # behind the chrome where the backdrop can't paint
     TOOLBAR = "#1c1a24"        # dialogs and pop-up windows
     TAB_SELECTED = "#2e2b3a"
@@ -193,6 +194,10 @@ class P:
     TEXT_3 = "#8d879c"
     TEXT_DISABLED = "#625d70"
     LINE = "#0a090d"
+    ALT_ROW = "#1b1923"
+    DISABLED_BG = "#26232f"
+    BORDER = "#2c2937"
+    INFO = "#2d2840"           # an info bar: the panel tinted with the accent
     ACCENT = "#b9a3ff"
     ACCENT_HOVER = "#cbb9ff"
     ACCENT_PRESSED = "#a58df7"
@@ -235,8 +240,18 @@ def custom_colors(settings) -> tuple[list[str], str] | None:
     return (custom["glow"], custom["accent"]) if custom_colors_ok(custom.get("glow"), custom.get("accent")) else None
 
 
-def apply_theme(accent: str) -> None:
-    """Sets the accent colours and, once there is an app, restyles every widget with them."""
+def apply_theme(accent: str, base: str = THEMES[DEFAULT_THEME][1]) -> None:
+    """Sets the accent colours and the neutrals (the theme's base, lightened) and, once there is an app, restyles every
+    widget with them."""
+    def lift(amount: float) -> str:
+        return _mix("#ffffff", base, amount)
+    P.FRAME, P.FIELD, P.TOOLBAR, P.ALT_ROW, P.PANEL = QColor(base).name(), lift(.02), lift(.045), lift(.035), lift(.06)
+    P.FIELD_FOCUS, P.DISABLED_BG, P.BORDER = lift(.08), lift(.085), lift(.11)
+    P.TAB_SELECTED = P.BUTTON = lift(.12)
+    P.PANEL_BORDER = P.BUTTON_HOVER = lift(.18)
+    P.BUTTON_PRESSED = lift(.23)
+    P.LINE = _mix("#000000", base, .45)
+    P.INFO = _mix(accent, P.PANEL, .14)
     color = QColor(accent)
     P.ACCENT = color.name()
     P.ACCENT_HOVER = _mix(accent, "#ffffff", .8)
@@ -401,14 +416,11 @@ QToolTip { background: %(panel)s; color: %(text)s; border: 1px solid %(panel_bor
 /* Tab strip */
 #TabStrip { background: transparent; }
 QTabBar#Tabs { background: transparent; border: none; }
-QTabBar#Tabs::tab { background: transparent; border: none; border-radius: 9px; margin: 5px 2px 3px 2px; padding: 0 6px 0 0; color: %(text)s; }
+QTabBar#Tabs::tab { background: transparent; border: none; border-radius: 9px; margin: 4px 2px; padding: 0; color: %(text)s; }
 QTabBar#Tabs::tab:hover:!selected { background: rgba(255, 255, 255, 0.07); }
 QTabBar#Tabs::tab:selected { background: rgba(255, 255, 255, 0.15); }
 QTabBar#Tabs[sliding="true"]::tab:selected { background: transparent; }
-QTabBar#Tabs::close-button { image: url("%(close)s"); subcontrol-position: right; border-radius: 4px; padding: 2px; }
-QTabBar#Tabs::close-button:hover { background: rgba(251, 251, 254, 0.14); }
-QTabBar#Tabs::close-button:pressed { background: rgba(251, 251, 254, 0.24); }
-QTabBar#Tabs QToolButton { background: rgba(18, 16, 25, 0.85); border: none; border-radius: 6px; margin: 6px 0; }
+QTabBar#Tabs QToolButton { background: %(frame)s; border: none; border-radius: 6px; margin: 6px 0; }
 QTabBar#Tabs QToolButton:hover { background: %(tab_selected)s; }
 QTabBar#Tabs QToolButton::left-arrow { image: url("%(chevron_left)s"); }
 QTabBar#Tabs QToolButton::right-arrow { image: url("%(chevron_right)s"); }
@@ -447,7 +459,7 @@ QPushButton { background: %(button)s; color: %(text)s; border: 1px solid transpa
 QPushButton:hover { background: %(button_hover)s; }
 QPushButton:pressed { background: %(button_pressed)s; }
 QPushButton:focus { border-color: %(accent)s; }
-QPushButton:disabled { background: #26232f; color: %(text_disabled)s; }
+QPushButton:disabled { background: %(disabled_bg)s; color: %(text_disabled)s; }
 QPushButton:default, QPushButton[primary="true"] { background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
 QPushButton:default:hover, QPushButton[primary="true"]:hover { background: %(accent_hover)s; }
 QPushButton:default:pressed, QPushButton[primary="true"]:pressed { background: %(accent_pressed)s; }
@@ -486,8 +498,8 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; 
 QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 
 /* Lists and trees */
-QTreeView, QListView { background: %(field)s; alternate-background-color: #1b1923; color: %(text)s;
-    border: 1px solid #2c2937; border-radius: 8px; padding: 2px; outline: 0;
+QTreeView, QListView { background: %(field)s; alternate-background-color: %(alt_row)s; color: %(text)s;
+    border: 1px solid %(border)s; border-radius: 8px; padding: 2px; outline: 0;
     selection-background-color: %(accent_soft)s; selection-color: %(text)s; }
 QTreeView::item, QListView::item { padding: 4px 2px; border: none; }
 QTreeView::item:hover, QListView::item:hover { background: rgba(251, 251, 254, 0.06); }
@@ -496,7 +508,7 @@ QTreeView::branch { background: transparent; }
 QTreeView::branch:has-children:closed { image: url("%(chevron_right)s"); }
 QTreeView::branch:has-children:open { image: url("%(chevron_down)s"); }
 QHeaderView { background: transparent; }
-QHeaderView::section { background: %(toolbar)s; color: %(text_2)s; border: none; border-bottom: 1px solid #2c2937; padding: 6px 8px; font-weight: 600; }
+QHeaderView::section { background: %(toolbar)s; color: %(text_2)s; border: none; border-bottom: 1px solid %(border)s; padding: 6px 8px; font-weight: 600; }
 
 QProgressBar { background: rgba(251, 251, 254, 0.12); border: none; border-radius: 2px; max-height: 4px; min-height: 4px; color: transparent; }
 QProgressBar::chunk { background: %(accent)s; border-radius: 2px; }
@@ -515,7 +527,7 @@ QScrollArea > QWidget > QWidget { background: transparent; }
 #Panel { background: %(panel)s; border: 1px solid %(panel_border)s; border-radius: 12px; }
 #Panel[square="true"] { border-radius: 0; }
 #PanelSeparator { background: rgba(251, 251, 254, 0.12); }
-#InfoBar { background: #2d2840; border-bottom: 1px solid %(line)s; }
+#InfoBar { background: %(info)s; border-bottom: 1px solid %(line)s; }
 #InfoBar[kind="warning"] { background: #4a3b28; }
 #FindBar { background: transparent; border: none; }
 #FindBar QLineEdit[notfound="true"] { background: #5c2730; border-color: %(danger)s; }
@@ -534,7 +546,6 @@ def build_stylesheet() -> str:
     values.update(
         check=f.path("check", P.ON_ACCENT, 14),
         menu_check=f.path("check", P.ACCENT, 14),
-        close=f.path("close", P.TEXT_2, 16),
         chevron_down=f.path("chevron-down", P.TEXT_2, 12),
         chevron_right=f.path("chevron-right", P.TEXT_2, 12),
         chevron_left=f.path("chevron-left", P.TEXT_2, 12),
@@ -547,12 +558,12 @@ def apply_dark_palette(app: QApplication) -> None:
     role, group = QPalette.ColorRole, QPalette.ColorGroup
     for r, color in (
         (role.Window, P.TOOLBAR), (role.WindowText, P.TEXT), (role.Base, P.FIELD),
-        (role.AlternateBase, "#1b1923"), (role.Text, P.TEXT), (role.Button, P.BUTTON),
+        (role.AlternateBase, P.ALT_ROW), (role.Text, P.TEXT), (role.Button, P.BUTTON),
         (role.ButtonText, P.TEXT), (role.Highlight, P.ACCENT), (role.HighlightedText, P.ON_ACCENT),
         (role.ToolTipBase, P.PANEL), (role.ToolTipText, P.TEXT), (role.PlaceholderText, P.TEXT_3),
         (role.Link, P.ACCENT), (role.LinkVisited, P.ACCENT_PRESSED), (role.BrightText, P.DANGER),
-        (role.Light, "#454054"), (role.Midlight, "#3a3647"), (role.Mid, "#1c1a24"),
-        (role.Dark, "#0e0d12"), (role.Shadow, "#000000"),
+        (role.Light, P.BUTTON_PRESSED), (role.Midlight, P.BUTTON_HOVER), (role.Mid, P.TOOLBAR),
+        (role.Dark, P.LINE), (role.Shadow, "#000000"),
     ):
         pal.setColor(r, QColor(color))
     for r in (role.WindowText, role.Text, role.ButtonText):
@@ -6838,9 +6849,16 @@ def _mix(a: str, b: str, amount: float) -> str:
                     for c in ("red", "green", "blue"))).name()
 
 
-def ntp_theme_css(theme: str) -> str:
-    """The New Tab page's colours for a theme ("" = Chrome's default): light, dark, and following the system."""
+def ntp_theme_css(theme: str, base: str = "") -> str:
+    """The New Tab page's colours for a theme ("" = the browser's colour theme, its *base*, when dark): light, dark, and
+    following the system."""
     light, dark = dict(NTP_LIGHT), dict(NTP_DARK)
+    if base and not theme:
+        def lift(amount: float) -> str:
+            return _mix("#ffffff", base, amount)
+        dark.update({"bg": lift(.045), "box-bg": lift(.1), "box-hover": lift(.14), "tile-bg": lift(.1), "apps-bg": lift(.07),
+                     "apps-card": lift(.03), "menu-bg": lift(.1), "dialog-bg": lift(.1), "field-bg": lift(.03),
+                     "panel-bg": lift(.08), "card-bg": lift(.045), "avatar-bg": lift(.14), "divider": lift(.14)})
     seed = next((color for key, _name, color in NTP_COLORS if key == theme), None)
     if seed:
         light.update({"bg": _mix(seed, "#ffffff", .14), "tile-bg": _mix(seed, "#ffffff", .24),
@@ -6905,7 +6923,7 @@ class NewTabPage(QObject):
         return {"mode": mode, "show": bool(self.settings.get("ntp_show_shortcuts")),
                 "max": NTP_MAX_SHORTCUTS if mode == "custom" else NTP_MAX_MOST_VISITED,
                 "tiles": [dict(t, icon=self._icon_url(t["url"])) for t in tiles],
-                "theme": theme, "theme_css": ntp_theme_css(theme), "hidden": len(self._hidden())}
+                "theme": theme, "theme_css": ntp_theme_css(theme, theme_of(self.settings)[0]), "hidden": len(self._hidden())}
 
     def render(self) -> str:
         engine = self.settings.get("search_engine")
@@ -6920,8 +6938,7 @@ class NewTabPage(QObject):
             "LOGO_MODE": "single" if state["theme"] else "color",
             "THEME_CSS": state["theme_css"],
             "OGB": "" if google else "hidden",
-            "LOGO": GOOGLE_LOGO_SVG if google else f'<div class="wordmark">{html.escape(engine)}</div>',
-            "PLACEHOLDER": html.escape(f"Search {engine} or type a URL", quote=True),
+            "LOGO": NTP_WORDMARK,
             "APPS": "".join(f'<a class="app" href="{url}">{NTP_APP_ICONS[key]}<span>{name}</span></a>'
                             for key, name, url in NTP_APPS),
             "COLORS": colors,
@@ -6997,11 +7014,6 @@ class NewTabPage(QObject):
 
     def _handle(self, request: dict) -> dict:
         action, s = request.get("action"), self.settings
-        if action == "navigate":
-            url = url_from_input(str(request.get("text") or "")[:8192], s.search_template())
-            if url.scheme().lower() in ("javascript", "data", "blob", "view-source"):
-                url = QUrl(s.search_template().format(quote_plus(str(request.get("text")))))
-            return {"url": url.toString(QUrl.ComponentFormattingOption.FullyEncoded)}
         if action == "prefs":
             if request.get("mode") in ("custom", "most_visited"):
                 s.set("ntp_shortcut_mode", request["mode"])
@@ -7169,14 +7181,9 @@ class InternalPages(QWebEngineUrlSchemeHandler):
 
 
 # The Google logo (Chrome shows it in colour, or in one colour in dark mode and with a colour theme)
-GOOGLE_LOGO_SVG = """<svg class="glogo" viewBox="0 0 272 92" width="272" height="92" role="img" aria-label="Google">
-<path fill="#EA4335" d="M115.75 47.18c0 12.77-9.99 22.18-22.25 22.18s-22.25-9.41-22.25-22.18C71.25 34.32 81.24 25 93.5 25s22.25 9.32 22.25 22.18zm-9.74 0c0-7.98-5.79-13.44-12.51-13.44S80.99 39.2 80.99 47.18c0 7.9 5.79 13.44 12.51 13.44s12.51-5.55 12.51-13.44z"/>
-<path fill="#FBBC05" d="M163.75 47.18c0 12.77-9.99 22.18-22.25 22.18s-22.25-9.41-22.25-22.18c0-12.85 9.99-22.18 22.25-22.18s22.25 9.32 22.25 22.18zm-9.74 0c0-7.98-5.79-13.44-12.51-13.44s-12.51 5.46-12.51 13.44c0 7.9 5.79 13.44 12.51 13.44s12.51-5.55 12.51-13.44z"/>
-<path fill="#4285F4" d="M209.75 26.34v39.82c0 16.38-9.66 23.07-21.08 23.07-10.75 0-17.22-7.19-19.66-13.07l8.48-3.53c1.51 3.61 5.21 7.87 11.17 7.87 7.31 0 11.84-4.51 11.84-13v-3.19h-.34c-2.18 2.69-6.38 5.04-11.68 5.04-11.09 0-21.25-9.66-21.25-22.09 0-12.52 10.16-22.26 21.25-22.26 5.29 0 9.49 2.35 11.68 4.96h.34v-3.61h9.25zm-8.56 20.92c0-7.81-5.21-13.52-11.84-13.52-6.72 0-12.35 5.71-12.35 13.52 0 7.73 5.63 13.36 12.35 13.36 6.63 0 11.84-5.63 11.84-13.36z"/>
-<path fill="#34A853" d="M225 3v65h-9.5V3h9.5z"/>
-<path fill="#EA4335" d="M262.02 54.48l7.56 5.04c-2.44 3.61-8.32 9.83-18.48 9.83-12.6 0-22.01-9.74-22.01-22.18 0-13.19 9.49-22.18 20.92-22.18 11.51 0 17.14 9.16 18.98 14.11l1.01 2.52-29.65 12.28c2.27 4.45 5.8 6.72 10.75 6.72 4.96 0 8.4-2.44 10.92-6.14zm-23.27-7.98l19.82-8.23c-1.09-2.77-4.37-4.7-8.23-4.7-4.95 0-11.84 4.37-11.59 12.93z"/>
-<path fill="#4285F4" d="M35.29 41.41V32H67c.31 1.64.47 3.58.47 5.68 0 7.06-1.93 15.79-8.15 22.01-6.05 6.3-13.78 9.66-24.02 9.66C16.32 69.35.36 53.89.36 34.91.36 15.93 16.32.47 35.3.47c10.5 0 17.98 4.12 23.6 9.49l-6.64 6.64c-4.03-3.78-9.49-6.72-16.97-6.72-13.86 0-24.7 11.17-24.7 25.03 0 13.86 10.84 25.03 24.7 25.03 8.99 0 14.11-3.61 17.39-6.89 2.66-2.66 4.41-6.46 5.1-11.65l-22.49.01z"/>
-</svg>"""
+# "Chrome 2" in the Google logo's letter colours and a typeface close to its own
+NTP_WORDMARK = ('<div class="wordmark" role="img" aria-label="Chrome 2">' + "".join(
+    f'<span class="{c}">{ch}</span>' for ch, c in zip("Chrome 2", ("b", "r", "y", "b", "g", "r", "b", "b"))) + "</div>")
 _G_ICON = ('<path fill="#4285F4" d="M45.12 24.5c0-1.56-.14-3.06-.4-4.5H24v8.51h11.84c-.51 2.75-2.06 5.08-4.39 6.64v5.52h7.11'
            'c4.16-3.83 6.56-9.47 6.56-16.17z"/><path fill="#34A853" d="M24 46c5.94 0 10.92-1.97 14.56-5.33l-7.11-5.52c-1.97 '
            '1.32-4.49 2.1-7.45 2.1-5.73 0-10.58-3.87-12.31-9.07H4.34v5.7C7.96 41.07 15.4 46 24 46z"/><path fill="#FBBC05" '
@@ -7283,21 +7290,10 @@ svg { display: block; }
 #content { display: flex; flex-direction: column; align-items: center; padding-top: 56px; min-height: 100vh; position: relative; z-index: 1; }
 #logo { flex-shrink: 0; min-height: 168px; display: flex; flex-direction: column; justify-content: flex-end; margin-bottom: 38px; user-select: none; }
 #logo svg { width: 272px; height: 92px; }
-:root[data-logo=single] .glogo path, :root[data-appearance=dark] .glogo path { fill: var(--logo); }
-@media (prefers-color-scheme: dark) { :root[data-appearance=system] .glogo path { fill: var(--logo); } }
-.wordmark { font-size: 60px; font-weight: 500; letter-spacing: -1px; line-height: 92px; color: var(--logo-text); }
-#searchbox { --box-width: 337px; position: relative; width: var(--box-width); margin: 0 0 16px; }
-@media (min-width: 560px) { #searchbox { --box-width: 449px; } }
-@media (min-width: 672px) { #searchbox { --box-width: 561px; } }
-#q { display: block; width: 100%; height: 48px; border: 0; border-radius: 24px; outline: none; background: var(--box-bg); color: var(--text);
-  box-shadow: var(--box-shadow); font: inherit; font-size: 16px; padding: 0 96px 0 52px; }
-#q:hover { background: var(--box-hover); box-shadow: var(--box-shadow-hover); }
-#q::placeholder { color: var(--placeholder); opacity: 1; }
-#searchbox .search-icon { position: absolute; left: 16px; top: 14px; width: 20px; height: 20px; fill: var(--icon); pointer-events: none; }
-.box-buttons { position: absolute; right: 8px; top: 4px; display: flex; }
-.box-buttons .round { width: 40px; height: 40px; }
-.box-buttons .round:hover { background: var(--tile-hover); }
-.box-buttons svg { width: 24px; height: 24px; }
+.wordmark { font: 500 84px/92px "Product Sans", "Google Sans", Futura, "Century Gothic", "Avenir Next", system-ui, sans-serif;
+  letter-spacing: -2px; color: var(--logo-text); white-space: nowrap; }
+.wordmark .b { color: #4285f4; } .wordmark .r { color: #ea4335; } .wordmark .y { color: #fbbc05; } .wordmark .g { color: #34a853; }
+:root[data-logo=single] .wordmark span { color: var(--logo-text); }
 #tiles { --columns: 5; display: grid; grid-template-columns: repeat(var(--columns), 112px); justify-content: center; margin-top: 8px; }
 .tile { position: relative; width: 112px; height: 112px; border-radius: 4px; display: flex; flex-direction: column; align-items: center;
   color: var(--tile-text); text-decoration: none; cursor: pointer; border: 0; background: none; padding: 0; user-select: none; outline-offset: -2px; }
@@ -7384,25 +7380,6 @@ dialog h2 { margin: 0; padding: 20px 20px 16px; font-size: 15px; font-weight: 40
 <div id="apps-menu" role="menu" hidden><div class="apps">{{APPS}}</div></div>
 <main id="content">
   <div id="logo">{{LOGO}}</div>
-  <form id="searchbox" role="search" autocomplete="off">
-    <svg class="search-icon" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-    <input id="q" type="search" placeholder="{{PLACEHOLDER}}" aria-label="{{PLACEHOLDER}}" spellcheck="false" autocomplete="off" maxlength="2048">
-    <div class="box-buttons" {{OGB}}>
-      <button id="voice" class="round" type="button" title="Search by voice" aria-label="Search by voice"><svg viewBox="0 0 24 24">
-        <path fill="#4285f4" d="M12 15c1.66 0 3-1.31 3-2.97V5.01C15 3.35 13.66 2 12 2S9 3.34 9 5.01v7.02C9 13.69 10.34 15 12 15z"/>
-        <path fill="#34a853" d="M11 18.08h2V22h-2z"/>
-        <path fill="#fbbc04" d="M7.05 16.87C5.78 15.54 5 14.04 5 12h2c0 1.45.56 2.42 1.47 3.38v.32l-1.15 1.18z"/>
-        <path fill="#ea4335" d="M12 16.93a4.97 5.25 0 0 1-3.54-1.55l-1.41 1.49C8.31 18.21 10.07 19 12 19c3.87 0 6.99-2.92 6.99-7H17c0 2.92-2.24 4.93-5 4.93z"/>
-      </svg></button>
-      <a id="lens" class="round" href="https://lens.google.com/" title="Search by image" aria-label="Search by image"><svg viewBox="0 0 24 24">
-        <path fill="#ea4335" d="M3 7.5V7a4 4 0 0 1 4-4h1.5v2.2H7A1.8 1.8 0 0 0 5.2 7v.5z"/>
-        <path fill="#fbbc04" d="M3 16.5V17a4 4 0 0 0 4 4h1.5v-2.2H7A1.8 1.8 0 0 1 5.2 17v-.5z"/>
-        <path fill="#4285f4" d="M21 7.5V7a4 4 0 0 0-4-4h-1.5v2.2H17A1.8 1.8 0 0 1 18.8 7v.5z"/>
-        <circle cx="12" cy="12" r="3.3" fill="none" stroke="#4285f4" stroke-width="2.2"/>
-        <circle cx="18.2" cy="18.2" r="2.1" fill="#34a853"/>
-      </svg></a>
-    </div>
-  </form>
   <div id="tiles" role="list" aria-label="Shortcuts"></div>
 </main>
 <button id="customize" type="button" title="Customize this page" aria-controls="panel" aria-expanded="false">
@@ -7446,7 +7423,7 @@ dialog h2 { margin: 0; padding: 20px 20px 16px; font-size: 15px; font-weight: 40
 "use strict";
 const $ = (id) => document.getElementById(id);
 const S = JSON.parse($("state").textContent);
-const tiles = $("tiles"), q = $("q"), menu = $("tile-menu"), dialog = $("edit"), panel = $("panel"), apps = $("apps-menu");
+const tiles = $("tiles"), menu = $("tile-menu"), dialog = $("edit"), panel = $("panel"), apps = $("apps-menu");
 let menuIndex = -1, editing = -1, dragFrom = -1, undo = null, toastTimer = 0;
 
 async function api(body) {
@@ -7496,21 +7473,11 @@ function tile(t, index) {
   return a;
 }
 
-function addTile() {
-  const b = el("button", "tile add"); b.type = "button"; b.title = "Add shortcut"; b.setAttribute("role", "listitem");
-  const iconBox = el("div", "tile-icon"); iconBox.append(icon("add"));
-  const title = el("div", "tile-title"); title.append(el("span", "", "Add shortcut"));
-  b.append(iconBox, title);
-  b.addEventListener("click", () => openDialog(-1));
-  return b;
-}
-
 function render() {
   $("theme").textContent = S.theme_css;
   document.documentElement.dataset.logo = S.theme ? "single" : "color";
   tiles.hidden = !S.show;
   tiles.replaceChildren(...S.tiles.map(tile));
-  if (S.mode === "custom" && S.tiles.length < S.max) tiles.append(addTile());
   const n = tiles.children.length;
   tiles.style.setProperty("--columns", n <= 5 ? Math.max(n, 1) : Math.ceil(n / 2));
   $("show").checked = S.show;
@@ -7518,15 +7485,6 @@ function render() {
   for (const radio of document.querySelectorAll("input[name=mode]")) radio.checked = radio.value === S.mode;
   for (const chip of document.querySelectorAll(".chip")) chip.setAttribute("aria-pressed", String(chip.dataset.theme === S.theme));
 }
-
-// ── the search box: what the address bar would do with the text ──
-$("searchbox").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const text = q.value.trim();
-  if (!text) return;
-  try { const {url} = await api({action: "navigate", text}); if (url) location.href = url; } catch (err) { showToast(err.message); }
-});
-$("voice").addEventListener("click", () => { q.focus(); showToast("Voice search isn't available in this browser"); });
 
 // ── shortcut menu, dialog, toast ──
 function closeMenus() {
@@ -7731,12 +7689,46 @@ input[type=text]::placeholder { color: var(--text-3); }
 .theme[aria-checked="true"] .swatch { box-shadow: 0 0 0 2px var(--base), 0 0 0 4px var(--accent), 0 8px 18px -8px rgba(0,0,0,.6); }
 .theme.custom .swatch { background: conic-gradient(from 200deg, var(--c1), var(--c2), var(--c3), var(--c1)); }
 .theme.custom .swatch i { display: none; }
-.custom-colors { display: flex; flex-wrap: wrap; gap: 18px; padding-top: 2px; }
-.custom-colors[hidden] { display: none; }
-.custom-colors label { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12.5px; cursor: pointer; }
-input[type=color] { appearance: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
-input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
-input[type=color]::-webkit-color-swatch { border: 2px solid rgba(255,255,255,.25); border-radius: 50%; }
+
+/* the custom colours: a card that unfolds from under the Custom tile */
+.custom-panel { display: grid; grid-template-rows: 0fr; margin-top: -14px; opacity: 0; transform: translateY(-12px) scale(.97);
+  transform-origin: var(--ox, 90%) 0; transition: grid-template-rows .5s var(--ease), margin .5s var(--ease), opacity .22s,
+  transform .5s var(--ease); }
+.custom-panel.open { grid-template-rows: 1fr; margin-top: 0; opacity: 1; transform: none; transition: grid-template-rows .5s var(--ease),
+  margin .5s var(--ease), opacity .35s .05s, transform .55s var(--ease); }
+.custom-panel > div { min-height: 0; overflow: hidden; }
+.custom-card { position: relative; margin-top: 8px; padding: 14px; border-radius: 14px; display: grid; gap: 14px;
+  background: color-mix(in srgb, var(--base), white 7%); box-shadow: 0 0 0 1px var(--line); }
+.custom-card::before { content: ""; position: absolute; top: -6px; left: var(--ox, 90%); width: 12px; height: 12px; margin-left: -6px;
+  background: inherit; border-radius: 2px; box-shadow: -1px -1px 0 0 var(--line); transform: rotate(45deg); transition: left .4s var(--ease); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border: 0; border-radius: 999px; font: inherit;
+  font-size: 12.5px; color: var(--text-2); background: rgba(255,255,255,.06); cursor: pointer;
+  transition: background .2s, color .2s, box-shadow .3s var(--ease); }
+.chip i { width: 20px; height: 20px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.25);
+  transition: transform .35s var(--ease), background .2s; }
+.chip:hover { background: rgba(255,255,255,.1); color: var(--text); }
+.chip[aria-pressed="true"] { color: var(--text); background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.chip[aria-pressed="true"] i { transform: scale(1.15); }
+.picker { display: grid; grid-template-columns: minmax(0, 1fr) 196px; gap: 14px; }
+.sv { position: relative; height: 148px; border-radius: 10px; cursor: crosshair; touch-action: none;
+  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(var(--h, 0) 100% 50%)); }
+.hue { position: relative; height: 14px; margin: 4px 0; border-radius: 7px; cursor: pointer; touch-action: none;
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+.knob { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: var(--c);
+  border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 2px 6px rgba(0,0,0,.45); pointer-events: none;
+  transition: transform .2s var(--ease); }
+.hue .knob { top: 50%; }
+.dragging .knob { transform: scale(1.25); }
+.sv:focus-visible, .hue:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.side { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+.hexrow { display: flex; align-items: center; gap: 8px; }
+.hexrow i { flex: none; width: 30px; height: 30px; border-radius: 8px; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
+.hexrow input { min-width: 0; flex: 1; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.presets { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.presets button { aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: var(--c); cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); transition: transform .25s var(--ease); }
+.presets button:hover { transform: scale(1.18); }
 
 .saved { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px); opacity: 0; padding: 8px 14px; border-radius: 10px;
   background: #2e2b3a; color: var(--text); box-shadow: 0 10px 28px -10px rgba(0,0,0,.7); font-size: 13px;
@@ -7761,10 +7753,20 @@ input[type=color]::-webkit-color-swatch { border: 2px solid rgba(255,255,255,.25
   <div class="row stack">
     <div class="text"><b>Theme</b><span>The colours of the window frame, its moving glow and the accent.</span></div>
     <div class="themes" id="themes" role="radiogroup" aria-label="Theme"></div>
-    <div class="custom-colors" id="custom" hidden>
-      <label><input type="color" data-custom="0"> Glow 1</label><label><input type="color" data-custom="1"> Glow 2</label>
-      <label><input type="color" data-custom="2"> Glow 3</label><label><input type="color" data-custom="accent"> Accent</label>
-    </div>
+    <div class="custom-panel" id="custom" inert><div><div class="custom-card">
+      <div class="chips" role="group" aria-label="Colour to change">
+        <button type="button" class="chip" data-custom="0"><i></i>Glow 1</button><button type="button" class="chip" data-custom="1"><i></i>Glow 2</button>
+        <button type="button" class="chip" data-custom="2"><i></i>Glow 3</button><button type="button" class="chip" data-custom="accent"><i></i>Accent</button>
+      </div>
+      <div class="picker">
+        <div class="sv" id="sv" tabindex="0" role="slider" aria-label="Saturation and brightness (arrow keys)"><b class="knob"></b></div>
+        <div class="side">
+          <div class="hue" id="hue" tabindex="0" role="slider" aria-label="Hue" aria-valuemin="0" aria-valuemax="360"><b class="knob"></b></div>
+          <div class="hexrow"><i></i><input type="text" id="hex" maxlength="7" spellcheck="false" aria-label="Hex colour"></div>
+          <div class="presets" id="presets"></div>
+        </div>
+      </div>
+    </div></div></div>
   </div>
   <label class="row"><span class="text"><b>Website appearance</b><span id="appearance-note">Light or dark, for sites that offer both.</span></span>
     <select data-key="website_appearance"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Follow the system</option></select></label>
@@ -7864,12 +7866,12 @@ function update(state) {
   S = Object.assign(S, state);
   paint(S.theme);
   $$(".theme").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.theme === S.ui_theme)));
-  $("#custom").hidden = S.ui_theme !== "custom";
+  const panel = $("#custom"), open = S.ui_theme === "custom";
+  panel.classList.toggle("open", open);
+  panel.inert = !open;
   swatch($(".theme.custom"), {base: S.themes[0].base, ...S.custom});
-  $$("[data-custom]").forEach((input) => {
-    const k = input.dataset.custom;
-    input.value = k === "accent" ? S.custom.accent : S.custom.glow[+k];
-  });
+  if (!dragging) { draft = null; showPicker(); }
+  aim();
   for (const el of $$("[data-key]")) {
     const v = S.values[el.dataset.key];
     if (el.type === "checkbox") el.checked = !!v;
@@ -7887,26 +7889,120 @@ async function set(key, value, message) {
   catch (e) { say(e.message); update(await api({action: "state"})); }
 }
 function choose(key, t) {
-  paint(key === "custom" ? {base: S.themes[0].base, glow: S.custom.glow, accent: S.custom.accent} : t);
+  paint(key === "custom" ? {base: S.themes[0].base, ...custom()} : t);
   set("ui_theme", key);
 }
-function customValue() {
-  const glow = [0, 1, 2].map((i) => $(`[data-custom="${i}"]`).value);
-  return {glow, accent: $('[data-custom="accent"]').value};
+
+// the custom colour picker: a saturation/brightness square, a hue bar, hex and presets for the chosen chip
+const PRESETS = ["#6d7cff", "#c86be0", "#ff8a5c", "#ffb36b", "#ffd166", "#7ae582",
+                 "#2ec4b6", "#4cc9f0", "#4361ee", "#b9a3ff", "#f72585", "#f6f4fb"];
+let draft = null, slot = "0", hsv = [0, 0, 0], dragging = false;
+const custom = () => draft || {glow: [...S.custom.glow], accent: S.custom.accent};
+const colourOf = (c, k) => k === "accent" ? c.accent : c.glow[+k];
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+function hsvHex(h, s, v) {
+  const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return "#" + [f(5), f(3), f(1)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
 }
+function hexHsv(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const v = Math.max(r, g, b), d = v - Math.min(r, g, b);
+  const h = !d ? 0 : v === r ? ((g - b) / d + 6) % 6 : v === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, v ? d / v : 0, v];
+}
+function showPicker() {
+  const hex = colourOf(custom(), slot);
+  if (hsvHex(...hsv) !== hex) hsv = hexHsv(hex);
+  drawPicker(hex);
+}
+function drawPicker(hex) {
+  const panel = $("#custom"), c = custom();
+  panel.style.setProperty("--h", hsv[0]);
+  const sv = $("#sv .knob").style, hue = $("#hue .knob").style;
+  sv.left = hsv[1] * 100 + "%"; sv.top = (1 - hsv[2]) * 100 + "%"; sv.setProperty("--c", hex);
+  hue.left = hsv[0] / 3.6 + "%"; hue.setProperty("--c", `hsl(${hsv[0]} 100% 50%)`);
+  $(".hexrow i").style.setProperty("--c", hex);
+  $("#hue").setAttribute("aria-valuenow", Math.round(hsv[0]));
+  $("#sv").setAttribute("aria-valuetext", `${hex}: saturation ${Math.round(hsv[1] * 100)}%, brightness ${Math.round(hsv[2] * 100)}%`);
+  if (document.activeElement !== $("#hex")) $("#hex").value = hex;
+  $$(".chip").forEach((chip) => {
+    chip.setAttribute("aria-pressed", String(chip.dataset.custom === slot));
+    chip.style.setProperty("--c", colourOf(c, chip.dataset.custom));
+  });
+}
+function pick(hex, save) {
+  const c = custom();
+  if (slot === "accent") c.accent = hex; else c.glow[+slot] = hex;
+  draft = c;
+  const t = {base: S.themes[0].base, ...c};
+  paint(t);
+  swatch($(".theme.custom"), t);
+  drawPicker(hex);
+  if (save) set("ui_custom", c);
+}
+function aim() {  // the card's notch points at the Custom tile
+  const tile = $(".theme.custom"), panel = $("#custom");
+  if (!tile) return;
+  const t = tile.getBoundingClientRect(), p = panel.getBoundingClientRect();
+  panel.style.setProperty("--ox", (t.left + t.width / 2 - p.left) + "px");
+}
+function drag(el, move) {
+  el.addEventListener("pointerdown", (e) => {
+    try { el.setPointerCapture(e.pointerId); } catch {}  // (fails for a pointer the page made up)
+    el.classList.add("dragging");
+    dragging = true;
+    move(e, false);
+    const onMove = (e) => move(e, false);
+    const onUp = (e) => {
+      el.removeEventListener("pointermove", onMove); el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
+      el.classList.remove("dragging");
+      dragging = false;
+      move(e, true);
+    };
+    el.addEventListener("pointermove", onMove); el.addEventListener("pointerup", onUp); el.addEventListener("pointercancel", onUp);
+  });
+}
+const at = (e, el) => { const r = el.getBoundingClientRect(); return [clamp01((e.clientX - r.left) / r.width), clamp01((e.clientY - r.top) / r.height)]; };
+drag($("#sv"), (e, save) => { const [x, y] = at(e, $("#sv")); hsv[1] = x; hsv[2] = 1 - y; pick(hsvHex(...hsv), save); });
+drag($("#hue"), (e, save) => { hsv[0] = at(e, $("#hue"))[0] * 359.9; pick(hsvHex(...hsv), save); });
+// arrow keys nudge the colour (Shift: bigger steps); it's saved when the key comes up or focus moves on
+function keys(el, nudge) {
+  const step = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]};
+  let pending = false;
+  const save = () => { if (pending) { pending = false; pick(hsvHex(...hsv), true); } };
+  el.addEventListener("keydown", (e) => {
+    if (!step[e.key]) return;
+    e.preventDefault();
+    nudge(...step[e.key], e.shiftKey ? 10 : 2);
+    pending = true;
+    pick(hsvHex(...hsv), false);
+  });
+  el.addEventListener("keyup", (e) => { if (step[e.key]) save(); });
+  el.addEventListener("blur", save);  // (focus moved on before the key came up)
+}
+keys($("#sv"), (dx, dy, n) => { hsv[1] = clamp01(hsv[1] + dx * n / 100); hsv[2] = clamp01(hsv[2] + dy * n / 100); });
+keys($("#hue"), (dx, dy, n) => { hsv[0] = Math.min(359.9, Math.max(0, hsv[0] + (dx || dy) * n * 2)); });
+function typed(save) {
+  const v = $("#hex").value.trim().toLowerCase(), hex = v.startsWith("#") ? v : "#" + v;
+  if (/^#[0-9a-f]{6}$/.test(hex)) { hsv = hexHsv(hex); pick(hex, save); }
+  else if (save) $("#hex").value = colourOf(custom(), slot);
+}
+$("#hex").addEventListener("input", () => typed(false));
+$("#hex").addEventListener("change", () => typed(true));
+$("#hex").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#hex").blur(); });
+$("#presets").replaceChildren(...PRESETS.map((hex) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.title = hex; b.style.setProperty("--c", hex);
+  b.addEventListener("click", () => { hsv = hexHsv(hex); pick(hex, true); });
+  return b;
+}));
+for (const chip of $$(".chip")) chip.addEventListener("click", () => { slot = chip.dataset.custom; showPicker(); });
 
 $("#engines").replaceChildren(...S.engines.map((name) => new Option(name, name)));
 for (const el of $$("[data-key]")) {
   el.addEventListener("change", () => set(el.dataset.key, el.type === "checkbox" ? el.checked : el.value,
                                           el.type === "text" ? "Home page saved" : ""));
-}
-for (const input of $$("[data-custom]")) {
-  input.addEventListener("input", () => {
-    const t = {base: S.themes[0].base, ...customValue()};
-    paint(t);
-    swatch($(".theme.custom"), t);
-  });
-  input.addEventListener("change", () => set("ui_custom", customValue()));
 }
 for (const el of $$("[data-command]")) {
   el.addEventListener("click", async () => {
@@ -7918,8 +8014,19 @@ async function refresh() { if (!document.hidden) update(await api({action: "stat
 addEventListener("focus", refresh);
 document.addEventListener("visibilitychange", refresh);
 
-// the rail's pill follows the section you're reading
+// the rail's pill follows the section you're reading; a click glides there (the link itself would load the page again)
 const links = $$("#nav a"), pill = $("#pill");
+let markedUntil = 0;
+for (const link of links) {
+  link.addEventListener("click", (e) => {
+    e.preventDefault();
+    const section = document.getElementById(link.hash.slice(1));
+    scrollTo({top: section.getBoundingClientRect().top + scrollY - 28, behavior: "smooth"});
+    mark(section.id);
+    markedUntil = performance.now() + 1200;
+  });
+}
+addEventListener("wheel", () => { markedUntil = 0; }, {passive: true});
 function mark(id) {
   const link = links.find((a) => a.hash === "#" + id) || links[0];
   links.forEach((a) => a.setAttribute("aria-current", String(a === link)));
@@ -7927,6 +8034,7 @@ function mark(id) {
   pill.style.height = link.offsetHeight + "px";
 }
 function onScroll() {
+  if (performance.now() < markedUntil) return;
   const sections = $$("main section");
   let current = sections[0].id;
   for (const s of sections) if (s.getBoundingClientRect().top < innerHeight * 0.3) current = s.id;
@@ -7934,7 +8042,7 @@ function onScroll() {
   mark(current);
 }
 addEventListener("scroll", onScroll, {passive: true});
-addEventListener("resize", onScroll);
+addEventListener("resize", () => { onScroll(); aim(); });
 render();
 onScroll();
 </script>
@@ -8103,12 +8211,20 @@ class WebView(QWebEngineView):
 class Tab(QWidget):
     """One browser tab: the web view, optional developer tools and the tab's notification bars."""
 
+    def _paint_blank(self, url: QUrl) -> None:
+        """What shows before a page paints: the theme's colour for a new tab and the browser's own pages (no white flash),
+        white for web pages (it's also the colour of pages that set none)."""
+        dark = (url.isEmpty() or url.scheme() == "foxglove") and self.win.settings.get("website_appearance") != "light"
+        self.page.setBackgroundColor(QColor(P.TOOLBAR if dark else "#ffffff"))
+
     def __init__(self, win: "BrowserWindow"):
         super().__init__()
         self.win = win
         self.view = WebView(self)
         self.page = WebPage(win.profile, self.view)
         self.view.setPage(self.page)
+        self._paint_blank(QUrl())
+        self.page.urlChanged.connect(self._paint_blank)
         self.tab_id, self.window_id = next(_TAB_IDS), MAIN_WINDOW_ID  # what chrome.tabs calls this tab
         win.extensions.wire_tab(self.page, self.tab_id)
         self.splitter = QSplitter(Qt.Orientation.Vertical)
@@ -8409,6 +8525,39 @@ class TabLabel(QWidget):
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
 
 
+class TabClose(QAbstractButton):
+    """A tab's close button: its 20px circle sits as far in from the pill's right edge as the favicon does from the left
+    (Qt's own close button sits on the tab's edge, and style sheets can't move it)."""
+
+    SIZE = 20
+    MARGIN = 9
+
+    def __init__(self, bar: QTabBar):
+        super().__init__(bar)
+        self.setFixedSize(self.SIZE + self.MARGIN, self.SIZE)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setToolTip("Close tab")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.clicked.connect(lambda: self._close(bar))
+
+    def _close(self, bar: QTabBar) -> None:
+        index = next((i for i in range(bar.count()) if bar.tabButton(i, QTabBar.ButtonPosition.RightSide) is self), -1)
+        if index >= 0:
+            bar.tabCloseRequested.emit(index)
+
+    def hitButton(self, pos: QPoint) -> bool:
+        return QRect(0, 0, self.SIZE, self.SIZE).contains(pos)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.isDown() or self.underMouse():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(251, 251, 254, 61 if self.isDown() else 36))
+            painter.drawRoundedRect(QRectF(0, 0, self.SIZE, self.SIZE), 5, 5)
+        icon("close", P.TEXT_2).paint(painter, QRect(2, 2, 16, 16))
+
+
 class TabBar(QTabBar):
     """The tabs. Pinned tabs come first, icon only; the two tabs of a split view share one outline and are
     dragged together; a drag never mixes pinned and other tabs. (Tab objects say .pinned and .split.)"""
@@ -8416,6 +8565,10 @@ class TabBar(QTabBar):
     newTabRequested = pyqtSignal()
     audioClicked = pyqtSignal(int)
     dragFinished = pyqtSignal(object, int)  # the tab that was pressed (maybe dragged), and where it started
+    # A tab dragged down onto the page, to open it in a split view (like cmux): the tab, the tab that was current
+    # before the press, and the cursor (global; None once it's back on the strip). pageDrop: let go there.
+    pageDrag = pyqtSignal(object, object, object)
+    pageDrop = pyqtSignal(object, object, object)
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -8426,20 +8579,24 @@ class TabBar(QTabBar):
         self.setDrawBase(False)
         self.setExpanding(False)
         self.setMovable(True)
-        self.setTabsClosable(True)
         self.setUsesScrollButtons(True)
         self.setElideMode(Qt.TextElideMode.ElideRight)
         self.setSelectionBehaviorOnRemove(QTabBar.SelectionBehavior.SelectRightTab)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        # The selected tab's pill glides to the newly selected tab; the style sheet draws it the rest of the time
+        # The selected tab's pill glides to the newly selected tab; the style sheet draws it the rest of the time.
+        # It runs 0 → 1 toward wherever the tab is *now*, so tabs that open, close or shrink meanwhile don't make it jump.
         self.pill = QVariantAnimation(self)
+        self.pill.setStartValue(0.0)
+        self.pill.setEndValue(1.0)
         self.pill.setDuration(240)
         self.pill.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.pill.valueChanged.connect(lambda *_: self.update())
         self.pill.finished.connect(lambda: self._sliding(False))
         self._last_pill = QRectF()
+        self._pill_from = QRectF()  # (null: the pill grows in where it is, on a tab that was just opened)
+        self._fresh = -1
         self.currentChanged.connect(self._glide)
 
     def label(self, index: int) -> TabLabel | None:
@@ -8449,6 +8606,7 @@ class TabBar(QTabBar):
     def add_tab(self, index: int) -> int:
         index = self.insertTab(index, "")
         self.setTabButton(index, QTabBar.ButtonPosition.LeftSide, TabLabel(self))
+        self.setTabButton(index, QTabBar.ButtonPosition.RightSide, TabClose(self))
         self._size_labels()
         return index
 
@@ -8544,7 +8702,27 @@ class TabBar(QTabBar):
         self._size_labels()
 
     def pill_rect(self, index: int) -> QRectF:
-        return QRectF(self.tabRect(index).adjusted(2, 5, -2, -3)) if 0 <= index < self.count() else QRectF()
+        return QRectF(self.tabRect(index).adjusted(2, 4, -2, -4)) if 0 <= index < self.count() else QRectF()  # = QSS margin
+
+    def tabInserted(self, index: int) -> None:
+        super().tabInserted(index)
+        self._fresh = index
+        QTimer.singleShot(0, lambda: setattr(self, "_fresh", -1))
+
+    def _pill_t(self) -> float:
+        return float(self.pill.currentValue()) if self.pill.state() == QVariantAnimation.State.Running else 1.0
+
+    def pill_now(self) -> QRectF:
+        end = self.pill_rect(self.currentIndex())
+        if self.pill.state() != QVariantAnimation.State.Running or end.isNull():
+            return end
+        t, a = float(self.pill.currentValue()), self._pill_from
+        if a.isNull():  # growing in from the middle of the new tab
+            grown = QRectF(0, 0, end.width() * (0.55 + 0.45 * t), end.height() * (0.75 + 0.25 * t))
+            grown.moveCenter(end.center())
+            return grown
+        return QRectF(a.x() + (end.x() - a.x()) * t, a.y() + (end.y() - a.y()) * t,
+                      a.width() + (end.width() - a.width()) * t, a.height() + (end.height() - a.height()) * t)
 
     def _sliding(self, on: bool) -> None:
         if bool(self.property("sliding")) != on:
@@ -8554,23 +8732,24 @@ class TabBar(QTabBar):
         self.update()
 
     def _glide(self, index: int) -> None:
-        start, end = self._last_pill, self.pill_rect(index)
-        if start.isNull() or end.isNull() or start == end:
+        start, end = self._last_pill, self.pill_rect(index)  # (from where it was last drawn: mid-glide too)
+        if index == self._fresh and not end.isNull():
+            start = QRectF()  # a new tab: the pill is there at once (a glide from the old tab would trail behind it)
+        elif start.isNull() or end.isNull() or start == end:
             return
         self.pill.stop()
-        self.pill.setStartValue(start)
-        self.pill.setEndValue(end)
+        self._pill_from = start
         self._sliding(True)
         self.pill.start()
 
     def paintEvent(self, event) -> None:
-        self._last_pill = self.pill_rect(self.currentIndex())
+        self._last_pill = self.pill_now()
         if self.pill.state() == QVariantAnimation.State.Running:
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 38))
-            painter.drawRoundedRect(self.pill.currentValue(), 9, 9)
+            painter.setBrush(QColor(255, 255, 255, round(38 * (self._pill_t() if self._pill_from.isNull() else 1))))
+            painter.drawRoundedRect(self._last_pill, 9, 9)
             painter.end()
         # The two tabs of a split view share one rounded outline (accent-coloured while it's shown), like Chrome.
         pairs = [(QRectF(self.tabRect(a).united(self.tabRect(b)).adjusted(1, 3, -1, -3)), self.currentIndex() in (a, b))
@@ -8610,7 +8789,8 @@ class TabBar(QTabBar):
                 return
             if index >= 0:
                 self._press = {"tab": self.tabData(index), "index": index, "x": pos.x(),
-                               "left": self.tabRect(self.unit(index)[0]).left(), "dragging": False}
+                               "left": self.tabRect(self.unit(index)[0]).left(), "dragging": False,
+                               "before": self.tabData(self.currentIndex()), "page": False}
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
@@ -8620,10 +8800,20 @@ class TabBar(QTabBar):
             super().mouseMoveEvent(event)
             return
         x = event.position().x()
+        start, end = self.unit(index)
+        if end == start and not getattr(press["tab"], "pinned", False):
+            onto_page = event.position().y() > self.height() + 12
+            if onto_page and not press["page"]:  # the tab goes back to its place in the strip
+                super().mouseMoveEvent(QMouseEvent(event.type(), QPointF(press["x"], self.height() / 2), event.globalPosition(),
+                                                   event.button(), event.buttons(), event.modifiers()))
+            if onto_page or press["page"]:
+                press["page"] = onto_page
+                self.pageDrag.emit(press["tab"], press["before"], event.globalPosition().toPoint() if onto_page else None)
+                if onto_page:
+                    return
         if self.pill.state() == QVariantAnimation.State.Running and abs(x - press["x"]) >= QApplication.startDragDistance():
             self.pill.stop()  # a drag: Qt draws the moving tab itself
             self._sliding(False)
-        start, end = self.unit(index)
         if end > start:  # a split view: both tabs move, a step at a time (Qt only drags single tabs)
             if press["dragging"] or abs(x - press["x"]) >= QApplication.startDragDistance():
                 press["dragging"] = True
@@ -8669,6 +8859,8 @@ class TabBar(QTabBar):
         press = self._press if event.button() == Qt.MouseButton.LeftButton else None
         if press is not None:
             self._press = None
+            if press["page"]:
+                self.pageDrop.emit(press["tab"], press["before"], event.globalPosition().toPoint())
         super().mouseReleaseEvent(event)
         if press is not None and self.index_of(press["tab"]) not in (-1, press["index"]):
             self.dragFinished.emit(press["tab"], press["index"])
@@ -8769,12 +8961,21 @@ class SuggestionDelegate(QStyledItemDelegate):
 
 class UrlBar(QLineEdit):
     navigate = pyqtSignal(str)
+    ICON_INSET = 3  # Qt puts its icons 4px from the ends; this moves them to the middle of the round ends
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Move and isinstance(watched, QToolButton) and watched.x() != watched.property("inset_x"):
+            x = watched.x() + (self.ICON_INSET if watched.x() < self.width() // 2 else -self.ICON_INSET)
+            watched.setProperty("inset_x", x)
+            watched.move(x, watched.y())
+        return super().eventFilter(watched, event)
 
     def __init__(self, win: "BrowserWindow"):
         super().__init__()
         self.win = win
         self.setObjectName("UrlBar")
         self.setFixedHeight(34)
+        self.setTextMargins(self.ICON_INSET, 0, self.ICON_INSET, 0)
         self.setClearButtonEnabled(False)
         self.identity = QAction(icon("search", P.TEXT_2), "", self)
         self.addAction(self.identity, QLineEdit.ActionPosition.LeadingPosition)
@@ -8786,6 +8987,8 @@ class UrlBar(QLineEdit):
             action.setVisible(False)                              # action that was already hidden when added)
         self.star = QAction(icon("star", P.TEXT_2), "Bookmark this page", self)
         self.addAction(self.star, QLineEdit.ActionPosition.TrailingPosition)
+        for button in self.findChildren(QToolButton, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            button.installEventFilter(self)
         self.model = QStandardItemModel(self)
         self.completer = QCompleter(self.model, self)
         self.completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
@@ -8912,6 +9115,8 @@ class Panel(QFrame):
         else:
             self.setProperty("square", True)
         self._anchor: QWidget | None = None
+        self.leaving = False  # (a pinned panel slides away before it really closes)
+        self._motion: QVariantAnimation | None = None
 
     def eventFilter(self, watched, event) -> bool:
         if self.pinned and event.type() == QEvent.Type.Resize and watched is self.parentWidget():
@@ -8942,8 +9147,48 @@ class Panel(QFrame):
             self.raise_()
             self.setFocus()
         else:
-            fade_in(self)
             self.activateWindow()
+        self._glide(True)
+
+    def _glide(self, opening: bool, done=None) -> None:
+        """Drops down from its button as it fades in; a pinned panel rises and fades as it closes."""
+        if self._motion is not None and not sip.isdeleted(self._motion):
+            self._motion.stop()
+        effect = None
+        if self.pinned:
+            effect = QGraphicsOpacityEffect(self)
+            self.setGraphicsEffect(effect)
+        motion = self._motion = QVariantAnimation(self)
+        motion.setDuration(280 if opening else 170)
+        motion.setEasingCurve(QEasingCurve.Type.OutCubic if opening else QEasingCurve.Type.InCubic)
+        motion.setStartValue(0.0 if opening else 1.0)
+        motion.setEndValue(1.0 if opening else 0.0)
+
+        def step(t) -> None:
+            t = float(t)
+            effect.setOpacity(t) if effect is not None else self.setWindowOpacity(t)
+            self.reposition()  # (where it ends up: the window may resize, a pop-up page may grow meanwhile)
+            self.move(self.pos() + QPoint(0, round(-10 * (1 - t))))
+
+        def finish() -> None:
+            if opening and effect is not None:
+                self.setGraphicsEffect(None)
+            if done is not None:
+                done()
+
+        motion.valueChanged.connect(step)
+        motion.finished.connect(finish)
+        step(motion.startValue())
+        motion.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    def closeEvent(self, event) -> None:
+        if self.pinned and not self.leaving and self.isVisible():
+            event.ignore()
+            self.leaving = True
+            self.setEnabled(False)
+            self._glide(False, self.close)
+            return
+        super().closeEvent(event)
 
     def reposition(self) -> None:
         anchor = self._anchor
@@ -9270,6 +9515,7 @@ class ContentArea(QWidget):
         self.bubble = StatusBubble(self)
         self.loading_bar = LoadingBar(self)
         self.toast = Toast(self)
+        self.drop_zone = DropZone(self)
         self.corners = [CardCorner(self, c) for c in (Qt.Corner.TopLeftCorner, Qt.Corner.TopRightCorner,
                                                       Qt.Corner.BottomLeftCorner, Qt.Corner.BottomRightCorner)]
 
@@ -9282,6 +9528,88 @@ class ContentArea(QWidget):
             self.bubble.move(4, self.height() - self.bubble.height() - 4)
         if self.toast.isVisible():
             self.toast.move(self.toast._top_right())
+        if self.drop_zone.isVisible():
+            self.drop_zone.setGeometry(self.rect())
+            self.drop_zone.glide.setEndValue(self.drop_zone.target(self.drop_zone.side or "left"))
+
+
+class DropZone(QWidget):
+    """Where a tab dragged onto the page will open: an accent outline that grows in and glides between the halves."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+        self.side = ""
+        self.opacity = 0.0
+        self.glide = QVariantAnimation(self)
+        self.glide.setDuration(320)
+        self.glide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.glide.valueChanged.connect(lambda *_: self.update())
+        self.fade = QVariantAnimation(self)
+        self.fade.setDuration(200)
+        self.fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.fade.valueChanged.connect(self._set_opacity)
+        self.fade.finished.connect(lambda: self.hide() if not self.side else None)
+
+    def _set_opacity(self, value) -> None:
+        self.opacity = float(value)
+        self.update()
+
+    def target(self, side: str) -> QRectF:
+        half = self.width() / 2
+        return QRectF(0 if side == "left" else half, 0, half, self.height()).adjusted(10, 10, -10, -10)
+
+    def now(self) -> QRectF:
+        value = self.glide.currentValue()
+        return value if isinstance(value, QRectF) and not value.isNull() else self.target(self.side or "left")
+
+    def aim(self, side: str) -> None:
+        """Show the zone on the "left" or "right" half, or take it away ("")."""
+        if side == self.side:
+            return
+        if side:
+            self.setGeometry(self.parentWidget().rect())
+            end = self.target(side)
+            start = self.now() if self.isVisible() and self.side else end.adjusted(end.width() * 0.06, end.height() * 0.06,
+                                                                                  -end.width() * 0.06, -end.height() * 0.06)
+            self.side = side
+            self.glide.stop()
+            self.glide.setStartValue(start)
+            self.glide.setEndValue(end)
+            self.glide.start()
+            self.show()
+            self.raise_()
+        else:
+            self.side = ""
+        self.fade.stop()
+        self.fade.setStartValue(self.opacity)
+        self.fade.setEndValue(1.0 if side else 0.0)
+        self.fade.start()
+
+    def paintEvent(self, _event) -> None:
+        rect = self.now()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setOpacity(self.opacity)
+        accent = QColor(P.ACCENT)
+        fill = QColor(accent)
+        fill.setAlpha(46)
+        painter.setPen(QPen(accent, 2))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 14, 14)
+        label = "Open in split view"
+        font = painter.font()
+        font.setPointSizeF(font.pointSizeF() + 1)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        box = QRectF(painter.fontMetrics().boundingRect(label)).adjusted(-14, -8, 14, 8)
+        box.moveCenter(rect.center())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(accent)
+        painter.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        painter.setPen(QColor(P.ON_ACCENT))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
 
 
 class SplitPane(QFrame):
@@ -11115,6 +11443,8 @@ class VpnPanel(Panel):
         threading.Thread(target=probe, daemon=True).start()
 
     def _after_probe(self, cfg: dict, reachable: bool) -> None:
+        if self.leaving:  # closed while the check ran (the panel is still sliding away)
+            return
         if not reachable:
             self.apply_button.setEnabled(True)
             name = VPN_PRESETS[cfg["mode"]]["label"] if cfg["mode"] in VPN_PRESETS else "your proxy server"
@@ -15829,7 +16159,9 @@ class AgentPanel(QFrame):
         self.setObjectName("AgentPanel")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setMinimumWidth(300)
-        self.setStyleSheet(AGENT_PANEL_QSS % {name.lower(): value for name, value in vars(P).items() if name.isupper()})
+        self.restyle()
+        self.corners = [CardCorner(self, c) for c in (Qt.Corner.TopLeftCorner, Qt.Corner.TopRightCorner,
+                                                      Qt.Corner.BottomLeftCorner, Qt.Corner.BottomRightCorner)]
         self.keys = AgentKeyStore(win.session_path.parent)
         self.session = AgentSession(win, self.keys)
         self.indicator = AgentIndicator(lambda: self.session.stop(), self)
@@ -16165,6 +16497,15 @@ class AgentPanel(QFrame):
         self._show_hint()
         self.focus_input()
 
+    def restyle(self) -> None:
+        """(Again when the colour theme changes: its own style sheet has the theme's colours in it.)"""
+        self.setStyleSheet(AGENT_PANEL_QSS % {name.lower(): value for name, value in vars(P).items() if name.isupper()})
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        for corner in self.corners:  # a rounded card of its own, beside the pages' card
+            corner.place()
+
     def focus_input(self) -> None:
         self.input.setFocus()
 
@@ -16273,7 +16614,10 @@ class BrowserWindow(QMainWindow):
             column.addWidget(widget)
         self.side_split = QSplitter(Qt.Orientation.Horizontal)  # the pages | Claude's side panel (made when first opened)
         self.side_split.setChildrenCollapsible(False)
-        self.side_split.setHandleWidth(3)
+        self.side_split.setObjectName("SideSplit")
+        self.side_split.setHandleWidth(7)  # (the backdrop shows between the two cards)
+        self._agent_slide: QVariantAnimation | None = None
+        self._agent_width = 400  # (the width the user last dragged Claude's panel to)
         self.side_split.addWidget(self.content)
         self.agent_panel: AgentPanel | None = None
         self.card_box = QHBoxLayout()  # the pages float in a rounded card on the backdrop (Arc)
@@ -16291,6 +16635,9 @@ class BrowserWindow(QMainWindow):
         self.tab_bar.tabMoved.connect(lambda *_: self.schedule_session_save())
         self.tab_bar.dragFinished.connect(
             lambda tab, start: QTimer.singleShot(0, lambda: self._normalize_tab_order(tab, start)))
+        self.tab_bar.pageDrag.connect(lambda tab, before, pos: self.content.drop_zone.aim(self._split_side(tab, pos)))
+        self.tab_bar.pageDrop.connect(  # (once the strip has finished its own drag)
+            lambda tab, before, pos: QTimer.singleShot(0, lambda: self._drop_into_split(tab, before, pos)))
         QApplication.instance().focusChanged.connect(self._on_focus_changed)
         self.tab_bar.newTabRequested.connect(self.open_new_tab)
         self.tab_bar.audioClicked.connect(lambda index: self.toggle_mute(self.tab_at(index)))
@@ -16797,6 +17144,27 @@ class BrowserWindow(QMainWindow):
             return self.create_split(active, tab, focus=tab, keep=active)
         new = self.new_tab(self._home_url(), index=self.index_of(tab) + 1, activate=False)
         return self.create_split(tab, new, focus=new, keep=tab)
+
+    def _split_side(self, tab: Tab | None, pos: QPoint | None) -> str:
+        """The half of the page a tab dragged there would open on ("" for none: off the page, or it can't split)."""
+        if pos is None or tab is None or tab.pinned or tab.split is not None or self.index_of(tab) < 0:
+            return ""
+        local = self.content.mapFromGlobal(pos)
+        if not self.content.rect().contains(local):
+            return ""
+        return "left" if local.x() < self.content.width() / 2 else "right"
+
+    def _drop_into_split(self, tab: Tab | None, before: Tab | None, pos: QPoint | None) -> None:
+        """A tab let go on the page: it opens on that half, beside the tab that was shown before (or a New Tab)."""
+        side = self._split_side(tab, pos)
+        self.content.drop_zone.aim("")
+        if not side:
+            return
+        if before is None or before is tab or self.index_of(before) < 0 or before.pinned or before.split is not None:
+            before = None
+        partner = before or self.new_tab(self._home_url(), index=self.index_of(tab) + 1, activate=False)
+        left, right = (tab, partner) if side == "left" else (partner, tab)
+        self.create_split(left, right, focus=tab, keep=partner if before else tab)
 
     def create_split(self, left: Tab, right: Tab, ratio=0.5, focus: Tab | None = None, keep: Tab | None = None,
                      activate: bool = True) -> SplitView | None:
@@ -17434,7 +17802,7 @@ class BrowserWindow(QMainWindow):
             panel = self.agent_panel
             if self._fullscreen_tab is None:
                 self._state_before_fullscreen = self.windowState()
-                self._panel_before_fullscreen = panel is not None and not sip.isdeleted(panel) and panel.isVisible()
+                self._panel_before_fullscreen = self.agent_button.isChecked()  # (shown, or sliding in: not out)
             self._fullscreen_tab = tab
             self._set_card(False)
             for widget in (self.tab_strip, self.nav_bar, self.bookmarks_bar, self.separator, self.find_bar, panel):
@@ -17492,8 +17860,10 @@ class BrowserWindow(QMainWindow):
 
     def apply_theme(self) -> None:
         theme = theme_of(self.settings)
-        apply_theme(theme[2])
+        apply_theme(theme[2], theme[0])
         self.backdrop.set_theme(theme)
+        if self.agent_panel is not None and not sip.isdeleted(self.agent_panel):
+            self.agent_panel.restyle()
         self.tab_bar.update()
 
     def toggle_fullscreen(self) -> None:
@@ -18398,17 +18768,55 @@ class BrowserWindow(QMainWindow):
     def toggle_agent_panel(self, show: bool | None = None) -> None:
         """Show or hide Claude's side panel (Claude keeps working while it's hidden)."""
         panel = self.agent_panel
-        show = (panel is None or not panel.isVisible()) if show is None else show
+        closing = self._agent_slide is not None and self._agent_slide.endValue() == 0.0
+        show = (panel is None or not panel.isVisible() or closing) if show is None else show
         if show and panel is None:
             panel = self.agent_panel = AgentPanel(self)
+            panel.hide()
             self.side_split.addWidget(panel)
-            width = 400
-            self.side_split.setSizes([max(300, self.side_split.width() - width), width])
-        if panel is not None:
-            panel.setVisible(show)
+        if panel is not None and (show != panel.isVisible() or self._agent_slide is not None):
+            self._slide_agent_panel(panel, show)
             if show:
                 panel.focus_input()
         self.agent_button.setChecked(show)
+
+    def _slide_agent_panel(self, panel: AgentPanel, show: bool) -> None:
+        """The panel opens by growing in from the right as it fades in; it closes the same way back."""
+        if self._agent_slide is not None:
+            self._agent_slide.stop()
+        elif not show and panel.isVisible():
+            self._agent_width = panel.width()
+        total = sum(self.side_split.sizes()) or self.side_split.width()
+        start = panel.width() if panel.isVisible() else 0
+        end = min(self._agent_width, max(300, total - 300)) if show else 0
+        panel.setMinimumWidth(1)  # (the splitter would stop it at 300)
+        effect = QGraphicsOpacityEffect(panel)
+        panel.setGraphicsEffect(effect)
+        panel.show()
+        slide = self._agent_slide = QVariantAnimation(self)
+        slide.setDuration(300 if show else 220)
+        slide.setEasingCurve(QEasingCurve.Type.OutCubic if show else QEasingCurve.Type.InCubic)
+        slide.setStartValue(float(start))
+        slide.setEndValue(float(end))
+
+        def step(width) -> None:
+            width, room = round(float(width)), sum(self.side_split.sizes()) or total
+            self.side_split.setSizes([max(1, room - width), max(1, width)])
+            effect.setOpacity(min(1.0, width / max(1, end or start)) if show else width / max(1, start))
+
+        def finish() -> None:
+            self._agent_slide = None
+            if sip.isdeleted(panel):
+                return
+            panel.setGraphicsEffect(None)
+            panel.setMinimumWidth(300)
+            if not show:
+                panel.hide()
+
+        slide.valueChanged.connect(step)
+        slide.finished.connect(finish)
+        step(start)
+        slide.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
     def apply_force_dark(self) -> None:
         # Takes effect as pages load; open tabs aren't reloaded so nothing typed into them is lost.
@@ -18441,14 +18849,16 @@ class BrowserWindow(QMainWindow):
             self.vpn_button.setToolTip("VPN off - click to set one up")
 
     def toggle_notes_panel(self) -> None:
-        panel = self.findChild(NotesPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+        panel = next((p for p in self.findChildren(NotesPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+                      if not p.leaving), None)
         if panel is not None and not sip.isdeleted(panel) and panel.isVisible():
             panel.close()
         else:
             NotesPanel(self).popup_at(self.notes_button)
 
     def show_vpn_panel(self, toggle: bool = False) -> None:
-        panel = self.findChild(VpnPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+        panel = next((p for p in self.findChildren(VpnPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+                      if not p.leaving), None)
         if panel is not None and not sip.isdeleted(panel) and panel.isVisible():
             if toggle:
                 panel.close()
@@ -19218,7 +19628,7 @@ def main(argv: list[str] | None = None) -> int:
     CookieIndex.of(profile)  # before any page: it starts from the cookies saved last time
 
     settings = Settings(profile_dir / "settings.json")
-    apply_theme(theme_of(settings)[2])
+    apply_theme(theme_of(settings)[2], theme_of(settings)[0])
     favicons = FaviconCache(profile_dir / "favicons")
     bookmarks = BookmarkStore(profile_dir / "bookmarks.json", favicons)
     history = HistoryStore(profile_dir / "history.sqlite")

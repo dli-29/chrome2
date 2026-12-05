@@ -8940,12 +8940,21 @@ class SuggestionDelegate(QStyledItemDelegate):
 
 class UrlBar(QLineEdit):
     navigate = pyqtSignal(str)
+    ICON_INSET = 3  # Qt puts its icons 4px from the ends; this moves them to the middle of the round ends
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Move and isinstance(watched, QToolButton) and watched.x() != watched.property("inset_x"):
+            x = watched.x() + (self.ICON_INSET if watched.x() < self.width() // 2 else -self.ICON_INSET)
+            watched.setProperty("inset_x", x)
+            watched.move(x, watched.y())
+        return super().eventFilter(watched, event)
 
     def __init__(self, win: "BrowserWindow"):
         super().__init__()
         self.win = win
         self.setObjectName("UrlBar")
         self.setFixedHeight(34)
+        self.setTextMargins(self.ICON_INSET, 0, self.ICON_INSET, 0)
         self.setClearButtonEnabled(False)
         self.identity = QAction(icon("search", P.TEXT_2), "", self)
         self.addAction(self.identity, QLineEdit.ActionPosition.LeadingPosition)
@@ -8957,6 +8966,8 @@ class UrlBar(QLineEdit):
             action.setVisible(False)                              # action that was already hidden when added)
         self.star = QAction(icon("star", P.TEXT_2), "Bookmark this page", self)
         self.addAction(self.star, QLineEdit.ActionPosition.TrailingPosition)
+        for button in self.findChildren(QToolButton, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            button.installEventFilter(self)
         self.model = QStandardItemModel(self)
         self.completer = QCompleter(self.model, self)
         self.completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
@@ -9083,6 +9094,8 @@ class Panel(QFrame):
         else:
             self.setProperty("square", True)
         self._anchor: QWidget | None = None
+        self.leaving = False  # (a pinned panel slides away before it really closes)
+        self._motion: QVariantAnimation | None = None
 
     def eventFilter(self, watched, event) -> bool:
         if self.pinned and event.type() == QEvent.Type.Resize and watched is self.parentWidget():
@@ -9113,8 +9126,48 @@ class Panel(QFrame):
             self.raise_()
             self.setFocus()
         else:
-            fade_in(self)
             self.activateWindow()
+        self._glide(True)
+
+    def _glide(self, opening: bool, done=None) -> None:
+        """Drops down from its button as it fades in; a pinned panel rises and fades as it closes."""
+        if self._motion is not None and not sip.isdeleted(self._motion):
+            self._motion.stop()
+        effect = None
+        if self.pinned:
+            effect = QGraphicsOpacityEffect(self)
+            self.setGraphicsEffect(effect)
+        motion = self._motion = QVariantAnimation(self)
+        motion.setDuration(280 if opening else 170)
+        motion.setEasingCurve(QEasingCurve.Type.OutCubic if opening else QEasingCurve.Type.InCubic)
+        motion.setStartValue(0.0 if opening else 1.0)
+        motion.setEndValue(1.0 if opening else 0.0)
+
+        def step(t) -> None:
+            t = float(t)
+            effect.setOpacity(t) if effect is not None else self.setWindowOpacity(t)
+            self.reposition()  # (where it ends up: the window may resize, a pop-up page may grow meanwhile)
+            self.move(self.pos() + QPoint(0, round(-10 * (1 - t))))
+
+        def finish() -> None:
+            if opening and effect is not None:
+                self.setGraphicsEffect(None)
+            if done is not None:
+                done()
+
+        motion.valueChanged.connect(step)
+        motion.finished.connect(finish)
+        step(motion.startValue())
+        motion.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    def closeEvent(self, event) -> None:
+        if self.pinned and not self.leaving and self.isVisible():
+            event.ignore()
+            self.leaving = True
+            self.setEnabled(False)
+            self._glide(False, self.close)
+            return
+        super().closeEvent(event)
 
     def reposition(self) -> None:
         anchor = self._anchor
@@ -18612,14 +18665,16 @@ class BrowserWindow(QMainWindow):
             self.vpn_button.setToolTip("VPN off - click to set one up")
 
     def toggle_notes_panel(self) -> None:
-        panel = self.findChild(NotesPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+        panel = next((p for p in self.findChildren(NotesPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+                      if not p.leaving), None)
         if panel is not None and not sip.isdeleted(panel) and panel.isVisible():
             panel.close()
         else:
             NotesPanel(self).popup_at(self.notes_button)
 
     def show_vpn_panel(self, toggle: bool = False) -> None:
-        panel = self.findChild(VpnPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+        panel = next((p for p in self.findChildren(VpnPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+                      if not p.leaving), None)
         if panel is not None and not sip.isdeleted(panel) and panel.isVisible():
             if toggle:
                 panel.close()

@@ -217,3 +217,18 @@ def test_toast_fades_in_and_out(fg, window):
     assert toast.isVisible()
     wait_until(lambda: toast.fade.opacity() == 1.0, 3, "the toast to appear")
     wait_until(lambda: not toast.isVisible(), 3, "the toast to leave")
+
+
+def test_address_bar_icons_sit_in_the_middle_of_its_round_ends(fg, window, qapp):
+    window.show()
+    bar = window.url_bar
+    bar.identity.setVisible(True)
+    bar.star.setVisible(True)
+    spin(0.1)
+    buttons = [b for b in bar.findChildren(fg.QToolButton) if b.isVisible()]
+    assert buttons
+    half = bar.height() / 2
+    for button in buttons:  # the info button on the left, the star on the right
+        centre = button.geometry().center()
+        assert min(centre.x() + 0.5, bar.width() - centre.x() - 0.5) == pytest.approx(half, abs=1.5)
+        assert centre.y() + 0.5 == pytest.approx(half, abs=1)

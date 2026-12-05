@@ -147,7 +147,42 @@ def test_the_tab_pill_glides(fg, window):
     bar.setCurrentIndex(0)
     assert bar.pill.state() == bar.pill.State.Running and bar.property("sliding") is True
     wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to arrive")
-    assert bar.pill.currentValue() == bar.pill_rect(0) and bar.property("sliding") is False
+    assert bar.pill_now() == bar.pill_rect(0) and bar.property("sliding") is False
+
+
+def test_the_pill_follows_tabs_that_open_and_close(fg, window):
+    """(It used to slide back, then jump: it aimed at where the new tab was before the tabs shrank.)"""
+    window.resize(700, 600)
+    window.show()
+    bar = window.tab_bar
+    for _ in range(3):
+        window.open_new_tab()
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to settle")
+    bar.repaint()
+    xs = []
+    bar.pill.valueChanged.connect(lambda *_: xs.append(bar.pill_now().x()))
+    window.open_new_tab()  # the tabs get narrower
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to arrive")
+    assert len(xs) > 2 and all(b >= a - 0.01 for a, b in zip(xs, xs[1:]))  # only forward
+    assert bar.pill_now() == bar.pill_rect(bar.currentIndex()) == bar.pill_rect(bar.count() - 1)
+    window.close_tab(window.current_tab())
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to arrive")
+    assert bar.pill_now() == bar.pill_rect(bar.currentIndex()) and bar.property("sliding") is False
+
+
+def test_tab_contents_are_centred_in_the_pill(fg, window):
+    window.show()
+    bar = window.tab_bar
+    spin(0.1)
+    pill, label = bar.pill_rect(0), bar.label(0)
+    close = bar.tabButton(0, bar.ButtonPosition.RightSide).geometry()
+    icon_ = label.icon_rect().translated(label.pos())
+    assert icon_.center().x() - pill.left() == pytest.approx(pill.right() - (close.left() + fg.TabClose.SIZE / 2), abs=1)
+    assert pill.center().y() == pytest.approx(icon_.center().y() + 0.5, abs=1) == pytest.approx(close.center().y() + 0.5, abs=1)
+    closed = []
+    bar.tabCloseRequested.connect(closed.append)
+    bar.tabButton(0, bar.ButtonPosition.RightSide).click()
+    assert closed == [0]
 
 
 def test_toast_fades_in_and_out(fg, window):

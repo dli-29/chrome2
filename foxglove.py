@@ -87,7 +87,7 @@ try:
     )
     from PyQt6.QtPrintSupport import QPrintDialog, QPrinter
     from PyQt6.QtWidgets import (
-        QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
+        QAbstractButton, QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
         QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
         QMenu, QMenuBar, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter,
         QGraphicsOpacityEffect, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionTab, QTabBar,
@@ -401,13 +401,10 @@ QToolTip { background: %(panel)s; color: %(text)s; border: 1px solid %(panel_bor
 /* Tab strip */
 #TabStrip { background: transparent; }
 QTabBar#Tabs { background: transparent; border: none; }
-QTabBar#Tabs::tab { background: transparent; border: none; border-radius: 9px; margin: 5px 2px 3px 2px; padding: 0 6px 0 0; color: %(text)s; }
+QTabBar#Tabs::tab { background: transparent; border: none; border-radius: 9px; margin: 4px 2px; padding: 0; color: %(text)s; }
 QTabBar#Tabs::tab:hover:!selected { background: rgba(255, 255, 255, 0.07); }
 QTabBar#Tabs::tab:selected { background: rgba(255, 255, 255, 0.15); }
 QTabBar#Tabs[sliding="true"]::tab:selected { background: transparent; }
-QTabBar#Tabs::close-button { image: url("%(close)s"); subcontrol-position: right; border-radius: 4px; padding: 2px; }
-QTabBar#Tabs::close-button:hover { background: rgba(251, 251, 254, 0.14); }
-QTabBar#Tabs::close-button:pressed { background: rgba(251, 251, 254, 0.24); }
 QTabBar#Tabs QToolButton { background: rgba(18, 16, 25, 0.85); border: none; border-radius: 6px; margin: 6px 0; }
 QTabBar#Tabs QToolButton:hover { background: %(tab_selected)s; }
 QTabBar#Tabs QToolButton::left-arrow { image: url("%(chevron_left)s"); }
@@ -534,7 +531,6 @@ def build_stylesheet() -> str:
     values.update(
         check=f.path("check", P.ON_ACCENT, 14),
         menu_check=f.path("check", P.ACCENT, 14),
-        close=f.path("close", P.TEXT_2, 16),
         chevron_down=f.path("chevron-down", P.TEXT_2, 12),
         chevron_right=f.path("chevron-right", P.TEXT_2, 12),
         chevron_left=f.path("chevron-left", P.TEXT_2, 12),
@@ -8409,6 +8405,39 @@ class TabLabel(QWidget):
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
 
 
+class TabClose(QAbstractButton):
+    """A tab's close button: its 20px circle sits as far in from the pill's right edge as the favicon does from the left
+    (Qt's own close button sits on the tab's edge, and style sheets can't move it)."""
+
+    SIZE = 20
+    MARGIN = 9
+
+    def __init__(self, bar: QTabBar):
+        super().__init__(bar)
+        self.setFixedSize(self.SIZE + self.MARGIN, self.SIZE)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setToolTip("Close tab")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.clicked.connect(lambda: self._close(bar))
+
+    def _close(self, bar: QTabBar) -> None:
+        index = next((i for i in range(bar.count()) if bar.tabButton(i, QTabBar.ButtonPosition.RightSide) is self), -1)
+        if index >= 0:
+            bar.tabCloseRequested.emit(index)
+
+    def hitButton(self, pos: QPoint) -> bool:
+        return pos.x() < self.SIZE
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.isDown() or self.underMouse():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(251, 251, 254, 61 if self.isDown() else 36))
+            painter.drawRoundedRect(QRectF(0, 0, self.SIZE, self.SIZE), 5, 5)
+        icon("close", P.TEXT_2).paint(painter, QRect(2, 2, 16, 16))
+
+
 class TabBar(QTabBar):
     """The tabs. Pinned tabs come first, icon only; the two tabs of a split view share one outline and are
     dragged together; a drag never mixes pinned and other tabs. (Tab objects say .pinned and .split.)"""
@@ -8426,20 +8455,23 @@ class TabBar(QTabBar):
         self.setDrawBase(False)
         self.setExpanding(False)
         self.setMovable(True)
-        self.setTabsClosable(True)
         self.setUsesScrollButtons(True)
         self.setElideMode(Qt.TextElideMode.ElideRight)
         self.setSelectionBehaviorOnRemove(QTabBar.SelectionBehavior.SelectRightTab)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        # The selected tab's pill glides to the newly selected tab; the style sheet draws it the rest of the time
+        # The selected tab's pill glides to the newly selected tab; the style sheet draws it the rest of the time.
+        # It runs 0 → 1 toward wherever the tab is *now*, so tabs that open, close or shrink meanwhile don't make it jump.
         self.pill = QVariantAnimation(self)
+        self.pill.setStartValue(0.0)
+        self.pill.setEndValue(1.0)
         self.pill.setDuration(240)
         self.pill.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.pill.valueChanged.connect(lambda *_: self.update())
         self.pill.finished.connect(lambda: self._sliding(False))
         self._last_pill = QRectF()
+        self._pill_from = QRectF()
         self.currentChanged.connect(self._glide)
 
     def label(self, index: int) -> TabLabel | None:
@@ -8449,6 +8481,7 @@ class TabBar(QTabBar):
     def add_tab(self, index: int) -> int:
         index = self.insertTab(index, "")
         self.setTabButton(index, QTabBar.ButtonPosition.LeftSide, TabLabel(self))
+        self.setTabButton(index, QTabBar.ButtonPosition.RightSide, TabClose(self))
         self._size_labels()
         return index
 
@@ -8544,7 +8577,15 @@ class TabBar(QTabBar):
         self._size_labels()
 
     def pill_rect(self, index: int) -> QRectF:
-        return QRectF(self.tabRect(index).adjusted(2, 5, -2, -3)) if 0 <= index < self.count() else QRectF()
+        return QRectF(self.tabRect(index).adjusted(2, 4, -2, -4)) if 0 <= index < self.count() else QRectF()  # = QSS margin
+
+    def pill_now(self) -> QRectF:
+        end = self.pill_rect(self.currentIndex())
+        if self.pill.state() != QVariantAnimation.State.Running or self._pill_from.isNull() or end.isNull():
+            return end
+        t, a = float(self.pill.currentValue()), self._pill_from
+        return QRectF(a.x() + (end.x() - a.x()) * t, a.y() + (end.y() - a.y()) * t,
+                      a.width() + (end.width() - a.width()) * t, a.height() + (end.height() - a.height()) * t)
 
     def _sliding(self, on: bool) -> None:
         if bool(self.property("sliding")) != on:
@@ -8554,23 +8595,23 @@ class TabBar(QTabBar):
         self.update()
 
     def _glide(self, index: int) -> None:
-        start, end = self._last_pill, self.pill_rect(index)
+        start = self.pill_now() if self.pill.state() == QVariantAnimation.State.Running else self._last_pill
+        end = self.pill_rect(index)
         if start.isNull() or end.isNull() or start == end:
             return
         self.pill.stop()
-        self.pill.setStartValue(start)
-        self.pill.setEndValue(end)
+        self._pill_from = start
         self._sliding(True)
         self.pill.start()
 
     def paintEvent(self, event) -> None:
-        self._last_pill = self.pill_rect(self.currentIndex())
+        self._last_pill = self.pill_now()
         if self.pill.state() == QVariantAnimation.State.Running:
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(255, 255, 255, 38))
-            painter.drawRoundedRect(self.pill.currentValue(), 9, 9)
+            painter.drawRoundedRect(self._last_pill, 9, 9)
             painter.end()
         # The two tabs of a split view share one rounded outline (accent-coloured while it's shown), like Chrome.
         pairs = [(QRectF(self.tabRect(a).united(self.tabRect(b)).adjusted(1, 3, -1, -3)), self.currentIndex() in (a, b))

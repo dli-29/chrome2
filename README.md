@@ -6,7 +6,7 @@ The whole browser is one Python file, `foxglove.py`, built on PyQt6 and Qt WebEn
 Chrome 2 is a personal project. It is not made by or affiliated with Google.
 
 ## Features
-- **Proxy / VPN panel**: route browsing through Tor, Cloudflare WARP or your own HTTP/SOCKS5 proxy, with WebRTC IP leak protection.
+- **Proxy / VPN panel**: route browsing through Tor, Cloudflare WARP or your own HTTP/SOCKS5 proxy, with WebRTC IP leak protection and a list of sites that connect directly.
 - **Chrome extensions**: install and run extensions, including ad blockers.
 - **Claude side panel**: ask Claude about the page you're on (needs an Anthropic API key).
 - **Password manager and autofill**: secrets are kept in the system keychain.

@@ -26,6 +26,33 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - New Tab page (`NewTabPage`, Chrome look), privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
   applied at startup, changes restart the app), site settings + cookie manager (`CookieIndex`),
   Chrome identity for sites (`apply_browser_identity`).
+- VPN direct list (`vpn.bypass` in settings, sites that skip the proxy): Qt's application proxy has no exceptions, so
+  with a list `main()` passes `--proxy-server`/`--proxy-bypass-list`. Qt WebEngine follows those only in
+  system-configuration mode, which forgets the application proxy: every page then answers the proxy login itself
+  (`WebPage.proxy_answer`; connect it on any new plain `QWebEnginePage` that loads from the web) and the extensions'
+  downloader gets the proxy and the exceptions from `DirectList`. Without a list nothing changes. The saved login
+  answers every time the proxy asks, as Qt does with an application proxy: a limit of our own (one answer for each
+  address) made login dialogs and failed requests out of one stray refusal of a valid login.
+- A proxy that refuses: Chromium reports every refusal of an HTTP proxy as ERR_TUNNEL_CONNECTION_FAILED (-111) and
+  hides the status; a login that the proxy keeps refusing ends as ERR_TOO_MANY_RETRIES (-375) (`PROXY_REFUSAL_CODES`).
+  `proxy_reply()` asks the proxy itself for the page's host and port (off the GUI thread,
+  `ask_proxy`, one question per site) and gets the status and the provider's reason. Only a 403 (the proxy blocks
+  that site) gives the "Connect Directly" offer; 402/407/429 are about the proxy account and give a warning, once
+  per cause in a window (`_vpn_warned`); a 502 and an answer that comes too late give no bar; the failed Check
+  Connection in the VPN panel shows the same answer. A 200 after a -111 there means the proxy is fine and the fault
+  is in the browser (suspect the direct-list mode). With no saved login the question has none to send: its 407 says
+  nothing, and the site gets the offer.
+- `Backdrop` (the theme glow behind the chrome) is still on purpose: animated, it repainted the whole chrome 25
+  times a second (about 10% of a core at idle). Don't add always-on timers that repaint the chrome.
+- Full screen: a window in full screen leaves it before it closes (`closeEvent`, `FULLSCREEN_EXIT_MS`; the session's
+  `fullscreen` key opens the next window in it again). A process that ended or restarted (`os.execv`) inside a macOS
+  full-screen Space left a dead black Space in Mission Control. The fix is not yet confirmed on a real Mac.
+  A second request to close during that wait is ignored (`_leaving_fullscreen`), a pop-up window in full screen
+  is waited for too, and the session takes the geometry from before the window left full screen.
+  Ctrl+C and a closed terminal use `close_unasked()` (no download question, but full screen is left first);
+  `close_now()` is only for the end of `main()`, when no event loop runs.
+  `fullscreen_toolbar` (View > Always Show Toolbar in Full Screen) off: `_sync_toolbar` hides the chrome in full
+  screen and `_watch_toolbar` shows it while the pointer is at the top edge.
 - `anthropic` and `keyring` are optional imports: the browser must still start without them.
 
 ## Running and testing (in this Linux sandbox)
@@ -59,4 +86,6 @@ and anonymous downloads.
 - Repo: github.com/dli-29/chrome2 (renamed from foxglove), single branch `claude/funny-sagan-lqal0n`.
 - Match the dense, typed, short-comment style of foxglove.py. Add a regression test for every bug fix.
 - Keep cost down: work solo unless asked for agents/workflows, run only the related test files for small changes.
+- Bump `APP_VERSION` with every pull request (`1.<pull request number>`): Settings > About shows it, and the owner
+  uses it to tell which copy of the file runs. Each later file sent from the same pull request adds `.1`, `.2`.
 - The "Chrome 2" name and Google Chrome logo are for personal use only; don't help publish/distribute it as Chrome.

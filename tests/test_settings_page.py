@@ -1,10 +1,10 @@
-"""The look: colour themes, the drifting backdrop and its motion, and foxglove://settings (chrome://settings)."""
+"""The look: colour themes, the backdrop, and foxglove://settings (chrome://settings)."""
 from __future__ import annotations
 
 import json
 
 import pytest
-from PyQt6.QtCore import QUrl
+from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor
 
 from helpers import load, poll_js, run_js, run_js_async, spin, wait_until
@@ -112,6 +112,15 @@ def test_the_rail_scrolls_to_the_section(fg, window, settings_page):
     assert poll_js(tab.page, "scrollY < 12 && document.querySelector('#nav a[aria-current=true]').hash === '#appearance'", timeout=5)
 
 
+def test_the_page_names_the_version(fg, window, settings_page):
+    """(The owner replaces foxglove.py by hand: the page tells which copy runs, at any window width.)"""
+    window.resize(700, 800)
+    tab = open_settings(window)
+    shown = run_js(tab.page, "(e => e.getClientRects().length ? e.textContent : '')(document.querySelector('#version'))")
+    assert shown == f"Version {fg.APP_VERSION}" and fg.APP_VERSION != "1.0"
+    assert "Chromium 1" in run_js(tab.page, "document.querySelector('#about').textContent")
+
+
 def test_buttons_open_the_windows_dialogs(fg, window, settings_page, monkeypatch):
     opened = []
     monkeypatch.setattr(window, "show_vpn_panel", lambda *a, **k: opened.append("vpn"))
@@ -167,8 +176,8 @@ def test_backdrop_glows_around_a_rounded_card(fg, window):
     assert all(c.isVisible() for c in window.content.corners)
     before = backdrop.image.copy()
     spin(0.15)
-    backdrop._tick()
-    assert backdrop.image != before  # it drifts
+    assert backdrop.image == before
+    assert not backdrop.findChildren(QTimer, options=Qt.FindChildOption.FindDirectChildrenOnly)
     window._set_card(False)  # a page in full screen: edge to edge
     window.centralWidget().layout().activate()
     assert window.side_split.geometry().left() == 0 and not any(c.isVisible() for c in window.content.corners)
@@ -294,3 +303,8 @@ def test_claude_the_panels_and_new_tabs_follow_the_theme(fg, window):
     finally:
         window.settings.set("ui_theme", fg.DEFAULT_THEME)
         window.apply_theme()
+
+
+def test_the_loading_spinner_repaints_the_tab_strip_15_times_a_second(fg, qapp):
+    """(At 30 a second it took 4-5% of a core for as long as a tab was loading.)"""
+    assert fg.THROBBER.timer.interval() == 66

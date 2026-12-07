@@ -72,14 +72,14 @@ from urllib.parse import quote, quote_plus, unquote
 try:
     from PyQt6 import sip
     from PyQt6.QtCore import (
-        QT_VERSION_STR, QBuffer, QByteArray, QCoreApplication, QDataStream, QDateTime, QEasingCurve, QEvent, QIODevice,
+        QBuffer, QByteArray, QCoreApplication, QDataStream, QDateTime, QEasingCurve, QEvent, QIODevice,
         QItemSelectionModel, QLocale, QLockFile, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize,
-        QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal,
+        QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal, qVersion,
     )
     from PyQt6.QtGui import (
         QAction, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QIntValidator,
         QKeySequence, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRadialGradient,
-        QRegion, QStandardItem, QStandardItemModel,
+        QStandardItem, QStandardItemModel,
     )
     from PyQt6.QtNetwork import (
         QAuthenticator, QNetworkAccessManager, QNetworkCookie, QNetworkProxy, QNetworkProxyFactory, QNetworkReply,
@@ -109,8 +109,9 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.0"
+APP_VERSION = "1.10.4"
 IS_MAC = sys.platform == "darwin"
+FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
 TRANSLUCENT_POPUPS = sys.platform in ("darwin", "win32")
 NEWTAB = "foxglove://newtab"
@@ -207,7 +208,7 @@ class P:
     WARNING = "#ffbd4f"
 
 
-# Colour themes (foxglove://settings > Appearance): the backdrop's base, its three drifting glows, and the accent
+# Colour themes (foxglove://settings > Appearance): the backdrop's base, its three glows, and the accent
 THEMES = {
     "dusk": ("Dusk", "#121019", ("#6d7cff", "#c86be0", "#ff8a5c"), "#b9a3ff"),
     "aurora": ("Aurora", "#0c1413", ("#22c99a", "#3a8dff", "#9be15d"), "#7fe3c4"),
@@ -2170,6 +2171,7 @@ class Settings(QObject):
         "homepage": "",
         "restore_session": True,
         "show_bookmarks_bar": True,
+        "fullscreen_toolbar": True,
         "download_dir": "",
         "ask_download_location": False,
         "website_appearance": "dark",
@@ -2928,6 +2930,7 @@ class SiteDataCleaner(QObject):
         self._workers = min(self.PARALLEL, len(self.queue))
         for _ in range(self._workers):
             page = QWebEnginePage(self.profile, self)
+            page.proxyAuthenticationRequired.connect(WebPage.proxy_answer)
             page.settings().setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, False)
             page.loadFinished.connect(lambda ok, p=page: p._on_load(ok))
             self._next(page)
@@ -7098,6 +7101,8 @@ class SettingsPage(NewTabPage):
     def render(self) -> str:
         values = {"NONCE": secrets.token_urlsafe(16), "LOGO": LOGO_SVG, "APP": html.escape(APP_NAME),
                   "VERSION": html.escape(APP_VERSION),
+                  "ENGINE": html.escape(f"Qt {qVersion()} · Chromium {qWebEngineChromiumVersion()} · "
+                                        f"Python {sys.version.split()[0]}"),
                   "STATE": json.dumps(dict(self.state(), token=self.token)).replace("<", "\\u003c")}
         return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], SETTINGS_HTML)
 
@@ -7632,7 +7637,6 @@ body { margin: 0; background: var(--base); color: var(--text); font: 14px/1.45 -
 .nav a[aria-current="true"] { color: var(--text); }
 .nav .pill { position: absolute; left: 0; right: 0; top: 0; height: 34px; border-radius: 9px; background: rgba(255,255,255,.1);
   transition: transform .38s var(--ease), height .38s var(--ease); }
-.version { margin: auto 0 0 12px; color: var(--text-3); font-size: 12px; }
 
 main { padding: 36px 0 30vh; animation: rise .6s .08s var(--ease) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
@@ -7744,9 +7748,8 @@ input[type=text]::placeholder { color: var(--text-3); }
   <div class="nav" id="nav"><span class="pill" id="pill"></span>
     <a href="#appearance">Appearance</a><a href="#startup">On startup</a><a href="#search">Search engine</a>
     <a href="#privacy">Privacy and security</a><a href="#autofill">Autofill and passwords</a><a href="#downloads">Downloads</a>
-    <a href="#network">VPN and proxy</a><a href="#performance">Performance</a>
+    <a href="#network">VPN and proxy</a><a href="#performance">Performance</a><a href="#about">About {{APP}}</a>
   </div>
-  <div class="version">{{APP}} {{VERSION}}</div>
 </nav>
 <main>
 <section id="appearance"><h2>Appearance</h2><div class="group">
@@ -7811,6 +7814,10 @@ input[type=text]::placeholder { color: var(--text-3); }
 <section id="performance"><h2>Performance</h2><div class="group">
   <label class="row"><span class="text"><b>Memory Saver</b><span>Background tabs you haven't used for an hour give back their memory. They reload when you go back to them.</span></span>
     <input type="checkbox" class="switch" data-key="memory_saver"></label>
+</div></section>
+
+<section id="about"><h2>About {{APP}}</h2><div class="group">
+  <div class="row"><span class="text"><b id="version">Version {{VERSION}}</b><span>{{ENGINE}}</span></span></div>
 </div></section>
 </main>
 </div>
@@ -8133,7 +8140,24 @@ class WebPage(QWebEnginePage):
         except RuntimeError:  # the page went away while the dialog was open
             pass
 
+    proxy_login: tuple[str, str] | None = None
+
+    @classmethod
+    def proxy_answer(cls, _url: QUrl, authenticator: QAuthenticator, _host: str = "") -> bool:
+        """A slot for a page's proxyAuthenticationRequired: the VPN's saved login answers the proxy every time it
+        asks, as Qt itself does with an application proxy. Chromium ends a login that the proxy keeps refusing
+        (ERR_TOO_MANY_RETRIES). A limit of our own (one answer for each address) made login dialogs and failed
+        requests out of one stray refusal of a valid login. Every page that loads from the web needs one, the hidden
+        ones too."""
+        if not cls.proxy_login:
+            return False
+        authenticator.setUser(cls.proxy_login[0])
+        authenticator.setPassword(cls.proxy_login[1])
+        return True
+
     def _on_authentication(self, url: QUrl, authenticator: QAuthenticator, proxy: str = "") -> None:
+        if proxy and self.proxy_answer(url, authenticator):
+            return
         dialog = QDialog(self._dialog_parent())
         dialog.setWindowTitle("Authentication Required")
         layout = QVBoxLayout(dialog)
@@ -8429,7 +8453,7 @@ class Throbber(QObject):
         self.phase = 0.0
         self.widgets: set[QWidget] = set()
         self.timer = QTimer(self)
-        self.timer.setInterval(33)
+        self.timer.setInterval(66)
         self.timer.timeout.connect(self._tick)
 
     def watch(self, widget: QWidget, active: bool) -> None:
@@ -8443,7 +8467,7 @@ class Throbber(QObject):
             self.timer.stop()
 
     def _tick(self) -> None:
-        self.phase = (self.phase + 0.033 / 0.9) % 1.0
+        self.phase = (self.phase + 0.066 / 0.9) % 1.0
         for widget in list(self.widgets):
             if sip.isdeleted(widget):
                 self.widgets.discard(widget)
@@ -9151,13 +9175,9 @@ class Panel(QFrame):
         self._glide(True)
 
     def _glide(self, opening: bool, done=None) -> None:
-        """Drops down from its button as it fades in; a pinned panel rises and fades as it closes."""
+        """Drops down from its button (a pop-up window fades in too); a pinned panel rises as it closes."""
         if self._motion is not None and not sip.isdeleted(self._motion):
             self._motion.stop()
-        effect = None
-        if self.pinned:
-            effect = QGraphicsOpacityEffect(self)
-            self.setGraphicsEffect(effect)
         motion = self._motion = QVariantAnimation(self)
         motion.setDuration(280 if opening else 170)
         motion.setEasingCurve(QEasingCurve.Type.OutCubic if opening else QEasingCurve.Type.InCubic)
@@ -9166,18 +9186,13 @@ class Panel(QFrame):
 
         def step(t) -> None:
             t = float(t)
-            effect.setOpacity(t) if effect is not None else self.setWindowOpacity(t)
+            self.setWindowOpacity(t)
             self.reposition()  # (where it ends up: the window may resize, a pop-up page may grow meanwhile)
             self.move(self.pos() + QPoint(0, round(-10 * (1 - t))))
 
-        def finish() -> None:
-            if opening and effect is not None:
-                self.setGraphicsEffect(None)
-            if done is not None:
-                done()
-
         motion.valueChanged.connect(step)
-        motion.finished.connect(finish)
+        if done is not None:
+            motion.finished.connect(done)
         step(motion.startValue())
         motion.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
@@ -9295,7 +9310,7 @@ class LoadingBar(QWidget):
     shown = 0.0  # the drawn progress, easing towards the real one
 
     def paintEvent(self, _event) -> None:
-        self.shown += (clamp(max(self.progress, 8), 0, 100) - self.shown) * 0.18
+        self.shown += (clamp(max(self.progress, 8), 0, 100) - self.shown) * 0.33
         width = self.width() * self.shown / 100
         backdrop = self.window().findChild(Backdrop)
         colors = backdrop.glows if backdrop is not None else [QColor(P.ACCENT)] * 3
@@ -9389,45 +9404,32 @@ class Toast(QFrame):
 
 
 class Backdrop(QWidget):
-    """The window's background: three soft glows of the theme's colours drifting slowly behind the chrome (Rex's
-    wallpaper, Arc's tinted frame). Drawn small and scaled up, so it costs little; still while the app is in the back."""
+    """The window's background: three soft glows of the theme's colours behind the chrome (Rex's wallpaper, Arc's
+    tinted frame). Drawn small and scaled up. Still: moving glows repainted the whole chrome 25 times a second."""
 
     SCALE = 8          # the glow image is this many times smaller than the window (it's a blur anyway)
-    FRAME_MS = 40
 
     def __init__(self, parent: QWidget, theme: tuple):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.card: QWidget | None = None   # the pages' area: everything else is repainted as the glows move
-        self.started = time.monotonic()
         self.image = QImage()
         self.set_theme(theme)
-        self.timer = QTimer(self)
-        self.timer.setInterval(self.FRAME_MS)
-        self.timer.timeout.connect(self._tick)
-        app = QGuiApplication.instance()
-        app.applicationStateChanged.connect(self._follow)
-        self._follow(app.applicationState())
 
     def set_theme(self, theme: tuple) -> None:
         self.base, self.glows = QColor(theme[0]), [QColor(c) for c in theme[1]]
         self._render()
         self.update()
 
-    def _follow(self, state) -> None:
-        (self.timer.start if state == Qt.ApplicationState.ApplicationActive else self.timer.stop)()
-
     def _render(self) -> None:
         w, h = max(8, self.width() // self.SCALE), max(8, self.height() // self.SCALE)
-        t = time.monotonic() - self.started
         image = QImage(w, h, QImage.Format.Format_RGB32)
         image.fill(self.base)
         painter = QPainter(image)
         painter.setPen(Qt.PenStyle.NoPen)
         top = min(h, 150 / self.SCALE)  # the glows stay around the chrome, so text over them keeps its contrast
-        for i, color in enumerate(self.glows):  # each glow on its own slow Lissajous path (periods 23-41 s)
-            x = w * (0.5 + 0.48 * math.sin(t * (0.27 - 0.06 * i) + i * 2.1))
-            y = top * (0.35 + 0.45 * math.sin(t * (0.19 + 0.05 * i) + i * 1.3))
+        for i, color in enumerate(self.glows):
+            x = w * (0.5 + 0.48 * math.sin(i * 2.1))
+            y = top * (0.35 + 0.45 * math.sin(i * 1.3))
             radius = max(w * (0.42 - 0.05 * i), 6)
             gradient = QRadialGradient(QPointF(x, y), radius)
             for stop, alpha in ((0, 0.46), (0.5, 0.2), (1, 0)):
@@ -9438,17 +9440,6 @@ class Backdrop(QWidget):
             painter.drawRect(image.rect())
         painter.end()
         self.image = image
-
-    def _tick(self) -> None:
-        if not self.isVisible() or self.window().isMinimized():
-            return
-        self._render()
-        area = QRegion(self.rect())
-        if self.card is not None and self.card.isVisible():
-            area -= QRegion(QRect(self.card.mapTo(self, QPoint(0, 0)), self.card.size()))
-        self.update(area)
-        for corner in self.findChildren(CardCorner):
-            corner.update()
 
     def paint_at(self, painter: QPainter, target: QRect, origin: QPoint) -> None:
         """Paints the backdrop's part at *origin* (backdrop coordinates) into *target*."""
@@ -11231,6 +11222,7 @@ VPN_PRESETS = {
              "url": "https://one.one.one.one/"},
 }
 PROXY_ERROR_CODES = {-111, -115, -120, -121, -127, -130}  # proxy/tunnel/SOCKS connection failures
+PROXY_REFUSAL_CODES = {-111, -375}  # an HTTP proxy answered and refused: the tunnel, or the login again and again
 
 
 @dataclass
@@ -11248,9 +11240,26 @@ class VpnEndpoint:
         return f"{name} ({self.host}:{self.port})"
 
 
+class DirectList(QNetworkProxyFactory):
+    """The VPN for Qt's own requests (extension downloads), except for the sites on the direct list."""
+
+    def __init__(self, proxy: QNetworkProxy, direct: list[str]):
+        super().__init__()
+        self.proxy, self.direct = proxy, direct
+
+    def queryProxy(self, query) -> list[QNetworkProxy]:
+        host = query.peerHostName().lower()
+        if any(host == h or host.endswith("." + h) for h in self.direct):
+            return [QNetworkProxy(QNetworkProxy.ProxyType.NoProxy)]
+        return [self.proxy]
+
+
 def sanitize_vpn(raw) -> dict:
-    cfg = {"mode": "off", "type": "socks5", "host": "", "port": 1080, "username": "", "password": ""}
+    cfg = {"mode": "off", "type": "socks5", "host": "", "port": 1080, "username": "", "password": "", "bypass": []}
     if isinstance(raw, dict):
+        if isinstance(raw.get("bypass"), list):
+            hosts = {bytes(QUrl.toAce(h)).decode() for h in raw["bypass"] if isinstance(h, str)}
+            cfg["bypass"] = sorted(h for h in hosts if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", h))
         if raw.get("mode") in ("off", "tor", "warp", "custom"):
             cfg["mode"] = raw["mode"]
         if raw.get("type") in ("socks5", "http"):
@@ -11284,6 +11293,66 @@ def vpn_endpoint(cfg: dict, probe: bool = True) -> VpnEndpoint | None:
         return VpnEndpoint(mode, cfg["type"], cfg["host"], cfg["port"],
                            cfg["username"] if http else "", cfg["password"] if http else "")
     return None
+
+
+PROXY_VERDICTS = {
+    402: "your proxy plan can't be used now. Its data is used up or a payment failed: look in your proxy account",
+    403: "the proxy blocks this site",
+    407: "the proxy doesn't accept the login. The user name or password changed, or this proxy address is no longer "
+         "in your account's list",
+    429: "too many connections at once for your proxy plan",
+}
+
+
+def proxy_reply(vpn: VpnEndpoint, host: str, port: int = 443, timeout: float = 8.0) -> tuple[int, str]:
+    """An HTTP proxy's own answer to a tunnel request for *host* with the saved login: (status, text), or (0, why)
+    when it gave none. Chromium reports every refusal as ERR_TUNNEL_CONNECTION_FAILED and hides the status that tells
+    a blocked site (403), a plan that is used up (402) and a refused login (407) apart. The text is the proxy's:
+    only plain characters are kept."""
+    host = bytes(QUrl.toAce(host)).decode() or host
+    request = f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n"
+    if vpn.username:
+        login = base64.b64encode(f"{vpn.username}:{vpn.password}".encode()).decode()
+        request += f"Proxy-Authorization: Basic {login}\r\n"
+    reply = b""
+    try:
+        with socket.create_connection((vpn.host, vpn.port), timeout=timeout) as link:
+            link.sendall((request + "\r\n").encode())
+            while len(reply) < 8192 and (chunk := link.recv(4096)):
+                reply += chunk
+                if b"\r\n\r\n" in reply:
+                    if reply[9:12] == b"200":
+                        break
+                    link.settimeout(0.5)
+    except (OSError, ValueError) as error:
+        if not reply:
+            return 0, re.sub(r"[^\w .,:()/'-]", "", str(error))[:80]
+    text = reply.decode("latin-1")
+    status = re.match(r"HTTP/\d\.\d (\d{3}) ?([^\r\n]*)", text)
+    if status is None:
+        return 0, "not an HTTP proxy's answer"
+    reason = re.search(r"\b[a-z]+(?:_[a-z0-9]+)+\b", text[status.end():])
+    answer = f"{status[1]} {status[2].strip()}"[:60] + (f" ({reason[0][:60]})" if reason else "")
+    return int(status[1]), re.sub(r"[^\w .,:()/'-]", "", answer)
+
+
+def ask_proxy(vpn: VpnEndpoint, host: str, relay: _Relay, port: int = 443) -> None:
+    """proxy_reply() off the GUI thread: relay.done carries its answer. A relay that died with its owner drops it."""
+    def work() -> None:
+        reply = proxy_reply(vpn, host, port)
+        try:
+            relay.done.emit(reply)
+        except RuntimeError:
+            pass
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def proxy_verdict(code: int, text: str) -> str:
+    if not code:
+        return f"The proxy gave no answer ({text})."
+    verdict = PROXY_VERDICTS.get(code)
+    return f"The proxy answered “{text}”" + (f": {verdict}." if verdict else ".")
 
 
 class NotesPanel(Panel):
@@ -11374,6 +11443,11 @@ class VpnPanel(Panel):
         self.result = tone_label("", "secondary", wrap=True)
         self.result.hide()
         layout.addWidget(self.result)
+        layout.addWidget(tone_label("Sites that connect directly, without the VPN (they see your real IP address):",
+                                    "secondary", wrap=True))
+        self.bypass = QLineEdit(", ".join(cfg["bypass"]))
+        self.bypass.setPlaceholderText("stripe.com, example.org")
+        layout.addWidget(self.bypass)
         layout.addWidget(tone_label(f"Only {APP_NAME}'s own traffic uses the VPN. Applying restarts {APP_NAME}; your tabs "
                                     "and logins come back.", "dim", wrap=True))
         buttons = QHBoxLayout()
@@ -11403,7 +11477,8 @@ class VpnPanel(Panel):
         port = self.port.text().strip()
         return sanitize_vpn({"mode": mode, "type": self.kind.currentData(), "host": self.host.text(),
                              "port": int(port) if port.isdigit() else 0,
-                             "username": self.user.text(), "password": self.password.text()})
+                             "username": self.user.text(), "password": self.password.text(),
+                             "bypass": [QUrl.fromUserInput(h).host() for h in re.split(r"[\s,;]+", self.bypass.text()) if h]})
 
     def _show_result(self, text: str, error: bool = False) -> None:
         self.result.setProperty("tone", "error" if error else "secondary")
@@ -11462,11 +11537,13 @@ class VpnPanel(Panel):
         self._show_result("Checking…")
         if self.check_page is None:
             self.check_page = QWebEnginePage(self.win.profile, self)
-            self.check_page.loadFinished.connect(self._on_check_loaded)
+            self.check_page.proxyAuthenticationRequired.connect(WebPage.proxy_answer)
+            self.check_page.loadingChanged.connect(self._on_check_loaded)
+            self.check_timer = QTimer(self, singleShot=True, interval=30000, timeout=self._check_timeout)
         self._check_step = "trace"
         self._check_info: dict = {}
         self.check_page.load(QUrl("https://www.cloudflare.com/cdn-cgi/trace"))
-        QTimer.singleShot(30000, self._check_timeout)
+        self.check_timer.start()
 
     def _check_timeout(self) -> None:
         if not sip.isdeleted(self) and not self.check_button.isEnabled():
@@ -11474,14 +11551,42 @@ class VpnPanel(Panel):
             self.check_button.setEnabled(True)
             self._show_result("No answer - this connection isn't working right now.", error=True)
 
-    def _on_check_loaded(self, ok: bool) -> None:
-        if self.check_button.isEnabled():
+    def _on_check_loaded(self, info: QWebEngineLoadingInfo) -> None:
+        """A failed check names Chromium's reason, and then the answer that an HTTP proxy itself gives."""
+        status = info.status()
+        if self.check_button.isEnabled() or status == QWebEngineLoadingInfo.LoadStatus.LoadStartedStatus:
             return  # timed out already
-        if not ok:
+        if status != QWebEngineLoadingInfo.LoadStatus.LoadSucceededStatus:
             self.check_button.setEnabled(True)
-            self._show_result("Couldn't reach the internet through this connection.", error=True)
+            http = info.errorDomain() == QWebEngineLoadingInfo.ErrorDomain.HttpStatusCodeDomain
+            failure = (f"The check site answered with an error (HTTP {info.errorCode()}). Try again in a minute."
+                       if http else "Couldn't reach the internet through this connection: "
+                       f"{info.errorString() or 'no answer'} (error {info.errorCode()}).")
+            self._show_result(failure, error=True)
+            vpn = self.win.vpn
+            if vpn is not None and vpn.kind == "http":
+                relay = _Relay(self)
+                refused = info.errorCode() == -111
+                relay.done.connect(lambda reply: (relay.deleteLater(), self._show_proxy_reply(failure, refused, *reply)))
+                ask_proxy(vpn, "www.cloudflare.com", relay)
             return
         self.check_page.runJavaScript("document.body ? document.body.innerText : ''", self._on_check_text)
+
+    def _show_proxy_reply(self, failure: str, refused: bool, code: int, text: str) -> None:
+        """A 200 only says that the proxy accepts the login. It points at the browser when the proxy refused (-111)
+        the same request from the browser: every other failure (a certificate, a lost connection) is not the proxy's.
+        A 407 to a question that had no saved login to send says nothing."""
+        vpn = self.win.vpn
+        if self.result.text() != failure or code == 407 and not (vpn is not None and vpn.username):
+            return
+        if code == 200:
+            listed = sanitize_vpn(self.win.settings.get("vpn"))["bypass"]
+            note = "The proxy accepts your login when it is asked directly" + (
+                f", so the fault is on {APP_NAME}'s side." + (
+                    " Empty the list of direct sites, apply, and check again." if listed else "") if refused else ".")
+        else:
+            note = proxy_verdict(code, text)
+        self._show_result(f"{failure} {note}", error=True)
 
     def _on_check_text(self, text) -> None:
         if sip.isdeleted(self) or self.check_button.isEnabled():
@@ -16565,7 +16670,9 @@ class BrowserWindow(QMainWindow):
         super().__init__()
         self.vpn = vpn  # the VPN/proxy this run was started with (None = direct)
         self.restart_request = restart_request if restart_request is not None else {"requested": False}
-        self._vpn_warned = False
+        self._vpn_warned: set[int] = set()
+        self._direct_offered: set[str] = set()
+        self._refusal_asked: set[str] = set()
         self.profile = profile
         self.cookie_index = CookieIndex.of(profile)  # (main() made it already, before any page)
         self._cleaners: list[SiteDataCleaner] = []  # clearing site data, still running
@@ -16582,11 +16689,18 @@ class BrowserWindow(QMainWindow):
         self.certificate_exceptions: set[str] = set()
         self._closing = False
         self._force_close = False
+        self._unasked = False
+        self._leaving_fullscreen = False
+        self._fullscreen_geometry: QByteArray | None = None
         self._fullscreen_tab: Tab | None = None
         self._panel_before_fullscreen = False  # (Claude's panel was open when a page went full screen)
         self._active_tab: Tab | None = None   # the tab _activate() last showed (tab moves don't change it)
         self._keep_focus = False              # activating the side of a split view you clicked into
         self._state_before_fullscreen = Qt.WindowState.WindowNoState
+        self._reopen_fullscreen = False
+        self._toolbar_watch = QTimer(self)
+        self._toolbar_watch.setInterval(100)
+        self._toolbar_watch.timeout.connect(self._watch_toolbar)
         self._printer: QPrinter | None = None
         self._dialogs: dict[str, QDialog] = {}
         self._command_actions: list[QAction] = []
@@ -16616,7 +16730,6 @@ class BrowserWindow(QMainWindow):
         self.side_split.setChildrenCollapsible(False)
         self.side_split.setObjectName("SideSplit")
         self.side_split.setHandleWidth(7)  # (the backdrop shows between the two cards)
-        self._agent_slide: QVariantAnimation | None = None
         self._agent_width = 400  # (the width the user last dragged Claude's panel to)
         self.side_split.addWidget(self.content)
         self.agent_panel: AgentPanel | None = None
@@ -16624,7 +16737,6 @@ class BrowserWindow(QMainWindow):
         self.card_box.addWidget(self.side_split)
         column.addLayout(self.card_box, 1)
         column.addWidget(self.find_bar)
-        self.backdrop.card = self.side_split
         self._set_card(True)
         settings.changed.connect(self._on_setting_changed)
         self._sync_bookmarks_bar()
@@ -16798,9 +16910,12 @@ class BrowserWindow(QMainWindow):
         self.act_zoom_out = a("Zoom Out", self.zoom_out, ["Ctrl+-"])
         self.act_zoom_reset = a("Actual Size", self.zoom_reset, ["Ctrl+0"])
         self.act_bookmark = a("Bookmark Current Tab…", self.bookmark_current_page, ["Ctrl+D"])
-        self.act_bookmarks_bar = a("Bookmarks Toolbar", lambda: self.set_bookmarks_bar_visible(not self.settings.get("show_bookmarks_bar")),
+        self.act_bookmarks_bar = a("Always Show Bookmarks Bar", lambda: self.set_bookmarks_bar_visible(not self.settings.get("show_bookmarks_bar")),
                                    ["Ctrl+Shift+B"], checkable=True)
         self.act_bookmarks_bar.setChecked(self.settings.get("show_bookmarks_bar"))
+        self.act_toolbar = a("Always Show Toolbar in Full Screen",
+                             lambda: self.settings.set("fullscreen_toolbar", self.act_toolbar.isChecked()), checkable=True)
+        self.act_toolbar.setChecked(bool(self.settings.get("fullscreen_toolbar")))
         self.act_manage_bookmarks = a("Manage Bookmarks", self.show_bookmarks_manager, ["Ctrl+Shift+O"])
         self.act_history = a("Show All History", self.show_history, ["Ctrl+Shift+H"] + ([] if mac else ["Ctrl+H"]))
         self.act_clear_data = a("Clear Recent History…", lambda: run_dialog(ClearDataDialog(self)),
@@ -16912,7 +17027,7 @@ class BrowserWindow(QMainWindow):
                      self.act_save, self.act_print, None, self.act_quit):
             file_menu.addSeparator() if item is None else file_menu.addAction(item)
         view_menu = self.mac_menubar.addMenu("View")
-        for item in (self.act_bookmarks_bar, None, self.act_reload, self.act_hard_reload, None, self.act_zoom_in,
+        for item in (self.act_bookmarks_bar, self.act_toolbar, None, self.act_reload, self.act_hard_reload, None, self.act_zoom_in,
                      self.act_zoom_out, self.act_zoom_reset, None, self.act_fullscreen, None, self.act_source,
                      self.act_devtools):
             view_menu.addSeparator() if item is None else view_menu.addAction(item)
@@ -17010,7 +17125,7 @@ class BrowserWindow(QMainWindow):
         return position
 
     def open_new_tab(self) -> None:
-        self.new_tab(self._home_url())
+        self.new_tab(self._home_url(), opener=self.current_tab())
         self.focus_url_bar()
 
     def _home_url(self) -> QUrl:
@@ -17613,8 +17728,12 @@ class BrowserWindow(QMainWindow):
                     and not tab.crashed)
         if restored:
             self._load_succeeded(tab)
-        if status == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus and info.errorCode() in PROXY_ERROR_CODES:
-            self._warn_vpn_unreachable(tab)
+        if status == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus:
+            if (info.errorCode() in PROXY_REFUSAL_CODES and self.vpn is not None and self.vpn.kind == "http"
+                    and info.url().host()):
+                self._explain_refusal(tab, info.url())
+            elif info.errorCode() in PROXY_ERROR_CODES:
+                self._warn_vpn_unreachable(tab)
         if tab.back_after_error and status != QWebEngineLoadingInfo.LoadStatus.LoadStartedStatus and not restored:
             target, tab.back_after_error = tab.back_after_error, ""
             if status == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus and info.url().toString() == target:
@@ -17855,6 +17974,8 @@ class BrowserWindow(QMainWindow):
         elif key == "show_bookmarks_bar":
             self._sync_bookmarks_bar()
             self.act_bookmarks_bar.setChecked(bool(self.settings.get("show_bookmarks_bar")))
+        elif key == "fullscreen_toolbar":
+            self._sync_toolbar()
         elif key == "force_dark_pages":
             self.apply_force_dark()
 
@@ -17874,6 +17995,39 @@ class BrowserWindow(QMainWindow):
         else:
             self._state_before_fullscreen = self.windowState()
             self.showFullScreen()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._sync_toolbar()
+
+    def _sync_toolbar(self) -> None:
+        """Chrome's "Always Show Toolbar in Full Screen": when it is off, full screen hides the tabs and the address
+        bar. The pointer at the top edge of the screen, or a jump to the address bar, brings them back while they are
+        in use. They take their room from the page (Chrome lays them over it)."""
+        if self._fullscreen_tab is not None:
+            return
+        auto = self.isFullScreen() and not self.settings.get("fullscreen_toolbar")
+        if auto != self._toolbar_watch.isActive():
+            self._toolbar_watch.start() if auto else self._toolbar_watch.stop()
+            self._show_toolbar(not auto)
+
+    def _show_toolbar(self, shown: bool) -> None:
+        for widget in (self.tab_strip, self.nav_bar, self.separator):
+            widget.setVisible(shown)
+        self._sync_bookmarks_bar()
+
+    def _watch_toolbar(self) -> None:
+        if self._fullscreen_tab is not None:
+            return
+        pointer = self.mapFromGlobal(QCursor.pos())
+        y = pointer.y()
+        if self.nav_bar.isHidden():
+            if y <= 1 and 0 <= pointer.x() < self.width() or self.url_bar.hasFocus():
+                self._show_toolbar(True)
+        elif (y > self.content.mapTo(self, QPoint(0, 0)).y() + 8 and not self.url_bar.hasFocus()
+              and QApplication.activePopupWidget() is None):
+            self._show_toolbar(False)
 
     # ── navigation ──────────────────────────────────────────────────────────────────────
     def _navigate_from_url_bar(self, text: str) -> None:
@@ -17918,6 +18072,8 @@ class BrowserWindow(QMainWindow):
 
     def focus_url_bar(self) -> None:
         if self._fullscreen_tab is None:
+            if self.nav_bar.isHidden():
+                self._show_toolbar(True)
             self.url_bar.setFocus(Qt.FocusReason.ShortcutFocusReason)
             self.url_bar.selectAll()
 
@@ -18049,6 +18205,8 @@ class BrowserWindow(QMainWindow):
         tab = self.current_tab()
         if tab is None or not display_url(tab.url()):
             return
+        if self._fullscreen_tab is None and self.nav_bar.isHidden():
+            self._show_toolbar(True)
         if not self.nav_bar.isVisible():
             return
         panel = BookmarkPanel(self, tab.url().toString(), tab.title())
@@ -18086,9 +18244,10 @@ class BrowserWindow(QMainWindow):
         self.act_bookmarks_bar.setChecked(bool(visible))
 
     def _sync_bookmarks_bar(self) -> None:
-        """Shown when the user wants it and there is something on it (an empty bar is hidden)."""
+        """Shown with the toolbar when the user wants it and there is something on it (an empty bar is hidden)."""
         if self._fullscreen_tab is None:
-            self.bookmarks_bar.setVisible(bool(self.settings.get("show_bookmarks_bar") and self.bookmarks.children("toolbar")))
+            self.bookmarks_bar.setVisible(bool(not self.nav_bar.isHidden() and self.settings.get("show_bookmarks_bar")
+                                               and self.bookmarks.children("toolbar")))
 
     def add_bookmark_node_to_menu(self, menu: QMenu, node: dict) -> None:
         if node["type"] == "folder":
@@ -18766,57 +18925,25 @@ class BrowserWindow(QMainWindow):
         return panel is not None and not sip.isdeleted(panel) and panel.session.running
 
     def toggle_agent_panel(self, show: bool | None = None) -> None:
-        """Show or hide Claude's side panel (Claude keeps working while it's hidden)."""
+        """Show or hide Claude's side panel (Claude keeps working while it's hidden). At once: a slide resized the
+        page on every frame."""
         panel = self.agent_panel
-        closing = self._agent_slide is not None and self._agent_slide.endValue() == 0.0
-        show = (panel is None or not panel.isVisible() or closing) if show is None else show
+        show = (panel is None or not panel.isVisible()) if show is None else show
         if show and panel is None:
             panel = self.agent_panel = AgentPanel(self)
             panel.hide()
             self.side_split.addWidget(panel)
-        if panel is not None and (show != panel.isVisible() or self._agent_slide is not None):
-            self._slide_agent_panel(panel, show)
+        if panel is not None and show != panel.isVisible():
+            if not show:
+                self._agent_width = panel.width()
+            total = sum(self.side_split.sizes()) or self.side_split.width()
+            panel.setVisible(show)
             if show:
+                total -= self.side_split.handleWidth()
+                width = min(self._agent_width, max(300, total - 300))
+                self.side_split.setSizes([max(1, total - width), width])
                 panel.focus_input()
         self.agent_button.setChecked(show)
-
-    def _slide_agent_panel(self, panel: AgentPanel, show: bool) -> None:
-        """The panel opens by growing in from the right as it fades in; it closes the same way back."""
-        if self._agent_slide is not None:
-            self._agent_slide.stop()
-        elif not show and panel.isVisible():
-            self._agent_width = panel.width()
-        total = sum(self.side_split.sizes()) or self.side_split.width()
-        start = panel.width() if panel.isVisible() else 0
-        end = min(self._agent_width, max(300, total - 300)) if show else 0
-        panel.setMinimumWidth(1)  # (the splitter would stop it at 300)
-        effect = QGraphicsOpacityEffect(panel)
-        panel.setGraphicsEffect(effect)
-        panel.show()
-        slide = self._agent_slide = QVariantAnimation(self)
-        slide.setDuration(300 if show else 220)
-        slide.setEasingCurve(QEasingCurve.Type.OutCubic if show else QEasingCurve.Type.InCubic)
-        slide.setStartValue(float(start))
-        slide.setEndValue(float(end))
-
-        def step(width) -> None:
-            width, room = round(float(width)), sum(self.side_split.sizes()) or total
-            self.side_split.setSizes([max(1, room - width), max(1, width)])
-            effect.setOpacity(min(1.0, width / max(1, end or start)) if show else width / max(1, start))
-
-        def finish() -> None:
-            self._agent_slide = None
-            if sip.isdeleted(panel):
-                return
-            panel.setGraphicsEffect(None)
-            panel.setMinimumWidth(300)
-            if not show:
-                panel.hide()
-
-        slide.valueChanged.connect(step)
-        slide.finished.connect(finish)
-        step(start)
-        slide.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
     def apply_force_dark(self) -> None:
         # Takes effect as pages load; open tabs aren't reloaded so nothing typed into them is lost.
@@ -18870,7 +18997,7 @@ class BrowserWindow(QMainWindow):
     def restart_browser(self) -> None:
         """Restart Foxglove (how VPN changes are applied); session restore brings every tab back."""
         self.restart_request["requested"] = True
-        if not self.close():  # e.g. the user chose to keep running downloads
+        if not self.close() and not self._unasked:  # e.g. the user chose to keep running downloads
             self.restart_request["requested"] = False
 
     def turn_vpn_off(self) -> None:
@@ -18879,11 +19006,59 @@ class BrowserWindow(QMainWindow):
         self.settings.set("vpn", cfg)
         self.restart_browser()
 
-    def _warn_vpn_unreachable(self, tab: Tab) -> None:
-        if self._vpn_warned or self.vpn is None:
+    def connect_directly(self, site: str) -> None:
+        cfg = sanitize_vpn(self.settings.get("vpn"))
+        cfg["bypass"] = [*cfg["bypass"], site]
+        self.settings.set("vpn", sanitize_vpn(cfg))
+        self.restart_browser()
+
+    def _explain_refusal(self, tab: Tab, url: QUrl) -> None:
+        """ERR_TUNNEL_CONNECTION_FAILED: the proxy answered and refused. Its own answer says why (proxy_reply). Only a
+        site that the proxy blocks (403) gets the offer to connect directly, and each site is asked about on its own
+        (_refusal_asked: the sites with a question on its way). A plan that is used up, a refused login and too many
+        connections get the warning, once for each: no site leaves the VPN for them. Every other answer (a site that
+        is down: 502) is about that one page, and its error page says so. So is no answer in time: the proxy answered
+        the browser a moment ago, and a proxy that is gone gives the browser another error. A 407 to a question that
+        had no saved login to send (the login was typed into the browser's own dialog) says nothing, and the site
+        gets the offer as it did before the proxy was asked."""
+        site = site_of(url.host())
+        if site in self._refusal_asked or site in self._direct_offered:
             return
-        self._vpn_warned = True
+        self._refusal_asked.add(site)
+        relay = _Relay(self)
+        relay.done.connect(lambda reply: (relay.deleteLater(), self._on_proxy_reply(tab, site, *reply)))
+        ask_proxy(self.vpn, url.host(), relay, url.port(443))
+
+    def _on_proxy_reply(self, tab: Tab, site: str, code: int, text: str) -> None:
+        self._refusal_asked.discard(site)
+        if sip.isdeleted(tab) or self.vpn is None:
+            return
+        if code == 403 or code == 407 and not self.vpn.username:
+            self._offer_direct(tab, site)
+        elif code in PROXY_VERDICTS:
+            self._warn_vpn_unreachable(tab, code, text)
+
+    def _offer_direct(self, tab: Tab, site: str) -> None:
+        """The proxy blocks this site (many paid proxies block payment pages)."""
+        if site in self._direct_offered:
+            return
+        self._direct_offered.add(site)
         bar = InfoBar(icon("shield", P.WARNING),
+                      f"<b>Your proxy refused {html.escape(site)}.</b> Some proxy services block sites such as payment "
+                      f"pages. This site can connect without the proxy: it then sees your real IP address. {APP_NAME} "
+                      "restarts; your tabs come back.", "warning")
+        bar.add_button("VPN Settings", lambda: (bar.dismiss(), self.show_vpn_panel()))
+        bar.add_button("Connect Directly", lambda: (bar.dismiss(), self.connect_directly(site)), primary=True)
+        tab.add_bar(bar)
+
+    def _warn_vpn_unreachable(self, tab: Tab, code: int = 0, text: str = "") -> None:
+        """Once in a window for each cause: the proxy's status, or 0 for a proxy that isn't there."""
+        if code in self._vpn_warned or self.vpn is None:
+            return
+        self._vpn_warned.add(code)
+        bar = InfoBar(icon("shield", P.WARNING),
+                      f"<b>Your proxy refuses connections.</b> {html.escape(proxy_verdict(code, text))} Pages won't "
+                      "load (your real connection is never used instead)." if code else
                       f"<b>Can't connect through the VPN.</b> {html.escape(self.vpn.label)} isn't answering, so "
                       "pages won't load (your real connection is never used instead). Make sure it's running.",
                       "warning")
@@ -19031,7 +19206,7 @@ class BrowserWindow(QMainWindow):
     def show_about(self) -> None:
         QMessageBox.about(self, f"About {APP_NAME}",
                           f"<h3>{APP_NAME} {APP_VERSION}</h3><p>A Chrome-style browser written in Python.</p>"
-                          f"<p>Qt {QT_VERSION_STR} · Chromium {qWebEngineChromiumVersion()}<br>"
+                          f"<p>Qt {qVersion()} · Chromium {qWebEngineChromiumVersion()}<br>"
                           f"Python {sys.version.split()[0]}</p>")
 
     def show_shortcuts(self) -> None:
@@ -19095,7 +19270,8 @@ class BrowserWindow(QMainWindow):
             "tabs": [tab.session_entry() for tab in self.tabs()],
             "splits": [[a, b, round(self.tab_at(a).split.ratio, 4)] for a, b in self.tab_bar.split_pairs()],
             "closed_tabs": self.closed_tabs[-MAX_CLOSED_TABS:],
-            "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
+            "geometry": bytes((self._fullscreen_geometry or self.saveGeometry()).toBase64()).decode("ascii"),
+            "fullscreen": self._reopen_fullscreen,
         }
 
     def save_session(self) -> None:
@@ -19117,6 +19293,8 @@ class BrowserWindow(QMainWindow):
             screen = QGuiApplication.primaryScreen().availableGeometry()
             self.resize(min(1440, int(screen.width() * 0.86)), min(920, int(screen.height() * 0.9)))
             self.move(screen.center() - self.rect().center())
+        if data.get("fullscreen") is True:
+            self.setWindowState(self.windowState() | Qt.WindowState.WindowFullScreen)
         closed = data.get("closed_tabs")
         self.closed_tabs = [e for e in closed if isinstance(e, dict)] if isinstance(closed, list) else []
         entries = data.get("tabs") if isinstance(data.get("tabs"), list) else []
@@ -19149,16 +19327,34 @@ class BrowserWindow(QMainWindow):
             self.new_tab(self._home_url())
 
     # ── quitting ────────────────────────────────────────────────────────────────────────
+    def close_unasked(self) -> None:
+        """Ctrl+C, or the terminal that runs the browser was closed: no question about downloads."""
+        self._unasked = True
+        self.close()
+
     def close_now(self) -> None:
+        """At once, with no question and no wait: the end of main(), when no event loop runs any more."""
         self._force_close = True
         self.close()
 
+    def _close_out_of_fullscreen(self) -> None:
+        self._leaving_fullscreen = False
+        self.close()
+
     def closeEvent(self, event) -> None:
+        """A window in full screen leaves it first and closes when macOS has put it back on the desktop: a process
+        that ended or restarted inside a full-screen Space left a dead black Space in Mission Control. A pop-up window
+        in full screen counts too. A second request to close during that wait (Cmd+Q twice) waits with the first.
+        The session gets the geometry from before the window left full screen: the platform reports the old size
+        only later, and the next window would be as big as the screen."""
         if self._closing:
             event.accept()
             return
+        if self._leaving_fullscreen and not self._force_close:
+            event.ignore()
+            return
         active = [i for i in self.downloads if i.active]
-        if active and not self._force_close:
+        if active and not (self._force_close or self._unasked):
             answer = QMessageBox.question(
                 self, "Downloads in Progress",
                 f"{len(active)} download{'s are' if len(active) > 1 else ' is'} still in progress. Quit and cancel "
@@ -19166,6 +19362,19 @@ class BrowserWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
+        full = [w for w in (self, *self.popups) if w.isFullScreen()]
+        if full and not self._force_close:
+            self._unasked = True
+            if self._fullscreen_tab is not None:
+                self._leave_html_fullscreen()
+            self._reopen_fullscreen = self.isFullScreen()
+            self._fullscreen_geometry = self.saveGeometry() if self._reopen_fullscreen else None
+            for window in full:
+                window.setWindowState(window.windowState() & ~Qt.WindowState.WindowFullScreen)
+            self._leaving_fullscreen = True
+            QTimer.singleShot(FULLSCREEN_EXIT_MS, self._close_out_of_fullscreen)
+            event.ignore()
+            return
         if self._fullscreen_tab is not None:
             self._leave_html_fullscreen()
         self.save_session()  # the important part: tabs + history are written before anything is torn down
@@ -19176,6 +19385,7 @@ class BrowserWindow(QMainWindow):
         self._session_timer.stop()
         self._autosave.stop()
         self._sleeper.stop()
+        self._toolbar_watch.stop()
         self.bookmarks.flush()
         self.settings.save()
         self.extensions.save()
@@ -19558,7 +19768,8 @@ def main(argv: list[str] | None = None) -> int:
     settings_preview = read_json(profile_dir / "settings.json", {})
     settings_preview = settings_preview if isinstance(settings_preview, dict) else {}
     appearance = settings_preview.get("website_appearance", "dark")
-    vpn = vpn_endpoint(sanitize_vpn(settings_preview.get("vpn")))
+    vpn_cfg = sanitize_vpn(settings_preview.get("vpn"))
+    vpn = vpn_endpoint(vpn_cfg)
 
     original_flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS")
     flags = (original_flags or "").split()
@@ -19569,6 +19780,10 @@ def main(argv: list[str] | None = None) -> int:
     if vpn is not None and not any(f.startswith("--force-webrtc-ip-handling-policy") for f in flags):
         # Without this, video-call code (WebRTC) reveals your real IP address even through a proxy.
         flags.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+    if vpn is not None and vpn_cfg["bypass"]:
+        host = f"[{vpn.host}]" if ":" in vpn.host else vpn.host
+        flags.append(f"--proxy-server={vpn.kind}://{host}:{vpn.port}")
+        flags.append("--proxy-bypass-list=" + ";".join(f"{h};*.{h}" for h in vpn_cfg["bypass"]))
     if settings_preview.get("single_process") is True and "--single-process" not in flags:
         flags.append("--single-process")  # set by the "Security software closed this tab" bar (_on_crashed)
     if "--single-process" in flags:
@@ -19604,7 +19819,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         QNetworkProxyFactory.setUseSystemConfiguration(False)
         kind = QNetworkProxy.ProxyType.Socks5Proxy if vpn.kind == "socks5" else QNetworkProxy.ProxyType.HttpProxy
-        QNetworkProxy.setApplicationProxy(QNetworkProxy(kind, vpn.host, vpn.port, vpn.username, vpn.password))
+        proxy = QNetworkProxy(kind, vpn.host, vpn.port, vpn.username, vpn.password)
+        QNetworkProxy.setApplicationProxy(proxy)
+        if vpn_cfg["bypass"]:
+            QNetworkProxyFactory.setUseSystemConfiguration(True)
+            WebPage.proxy_login = (vpn.username, vpn.password) if vpn.username else None
 
     lock = QLockFile(str(profile_dir / "lock"))
     lock.setStaleLockTime(0)
@@ -19649,6 +19868,8 @@ def main(argv: list[str] | None = None) -> int:
     pages = InternalPages(NewTabPage(settings, history, favicons, app), app, settings_page)
     profile.installUrlSchemeHandler(b"foxglove", pages)
     extensions = ExtensionsController(profile, profile_dir / "extensions.json", profile_dir / "extension-staging", user_agent)
+    if vpn is not None:
+        extensions._nam.setProxyFactory(DirectList(proxy, vpn_cfg["bypass"]))
 
     restart_request = {"requested": False}
     window = BrowserWindow(profile, settings, bookmarks, history, favicons, extensions,
@@ -19662,7 +19883,7 @@ def main(argv: list[str] | None = None) -> int:
     # Ctrl+C in the terminal (or a stop request from VS Code) closes the window cleanly so nothing is lost.
     def handle_signal(*_args) -> None:
         if not sip.isdeleted(window):
-            QTimer.singleShot(0, window.close_now)
+            QTimer.singleShot(0, window.close_unasked)
 
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):  # SIGHUP: the terminal running Foxglove was closed
         if hasattr(signal, name):

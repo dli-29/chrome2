@@ -32,10 +32,11 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   (`WebPage.proxy_answer()`; connect one on any new plain `QWebEnginePage` that loads from the web) and the extensions'
   downloader gets the proxy and the exceptions from `DirectList`. Without a list nothing changes.
 - A proxy that refuses: Chromium reports every refusal of an HTTP proxy as ERR_TUNNEL_CONNECTION_FAILED (-111) and
-  hides the status. `proxy_reply()` asks the proxy itself (off the GUI thread, `ask_proxy`) and gets the status and
-  the provider's reason. Only a 403 (the proxy blocks that site) gives the "Connect Directly" offer; 402/407/429 are
-  about the proxy account and give a warning; the failed Check Connection in the VPN panel shows the same answer.
-  A 200 there means the proxy is fine and the fault is in the browser (suspect the direct-list mode).
+  hides the status. `proxy_reply()` asks the proxy itself for the page's host and port (off the GUI thread,
+  `ask_proxy`, one question per site) and gets the status and the provider's reason. Only a 403 (the proxy blocks
+  that site) gives the "Connect Directly" offer; 402/407/429 are about the proxy account and give a warning; the
+  failed Check Connection in the VPN panel shows the same answer. A 200 after a -111 there means the proxy is fine
+  and the fault is in the browser (suspect the direct-list mode).
 - `Backdrop` (the theme glow behind the chrome) is still on purpose: animated, it repainted the whole chrome 25
   times a second (about 10% of a core at idle). Don't add always-on timers that repaint the chrome.
 - Full screen: a window in full screen leaves it before it closes (`closeEvent`, `FULLSCREEN_EXIT_MS`; the session's

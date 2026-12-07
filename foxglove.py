@@ -109,7 +109,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.10.1"
+APP_VERSION = "1.10.2"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -11308,13 +11308,13 @@ PROXY_VERDICTS = {
 }
 
 
-def proxy_reply(vpn: VpnEndpoint, host: str, timeout: float = 8.0) -> tuple[int, str]:
+def proxy_reply(vpn: VpnEndpoint, host: str, port: int = 443, timeout: float = 8.0) -> tuple[int, str]:
     """An HTTP proxy's own answer to a tunnel request for *host* with the saved login: (status, text), or (0, why)
     when it gave none. Chromium reports every refusal as ERR_TUNNEL_CONNECTION_FAILED and hides the status that tells
     a blocked site (403), a plan that is used up (402) and a refused login (407) apart. The text is the proxy's:
     only plain characters are kept."""
     host = bytes(QUrl.toAce(host)).decode() or host
-    request = f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n"
+    request = f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n"
     if vpn.username:
         login = base64.b64encode(f"{vpn.username}:{vpn.password}".encode()).decode()
         request += f"Proxy-Authorization: Basic {login}\r\n"
@@ -11328,7 +11328,7 @@ def proxy_reply(vpn: VpnEndpoint, host: str, timeout: float = 8.0) -> tuple[int,
                     if reply[9:12] == b"200":
                         break
                     link.settimeout(0.5)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         if not reply:
             return 0, re.sub(r"[^\w .,:()/'-]", "", str(error))[:80]
     text = reply.decode("latin-1")
@@ -11340,10 +11340,10 @@ def proxy_reply(vpn: VpnEndpoint, host: str, timeout: float = 8.0) -> tuple[int,
     return int(status[1]), re.sub(r"[^\w .,:()/'-]", "", answer)
 
 
-def ask_proxy(vpn: VpnEndpoint, host: str, relay: _Relay) -> None:
+def ask_proxy(vpn: VpnEndpoint, host: str, relay: _Relay, port: int = 443) -> None:
     """proxy_reply() off the GUI thread: relay.done carries its answer. A relay that died with its owner drops it."""
     def work() -> None:
-        reply = proxy_reply(vpn, host)
+        reply = proxy_reply(vpn, host, port)
         try:
             relay.done.emit(reply)
         except RuntimeError:
@@ -11567,18 +11567,22 @@ class VpnPanel(Panel):
             vpn = self.win.vpn
             if vpn is not None and vpn.kind == "http":
                 relay = _Relay(self)
-                relay.done.connect(lambda reply: (relay.deleteLater(), self._show_proxy_reply(failure, *reply)))
+                refused = info.errorCode() == -111
+                relay.done.connect(lambda reply: (relay.deleteLater(), self._show_proxy_reply(failure, refused, *reply)))
                 ask_proxy(vpn, "www.cloudflare.com", relay)
             return
         self.check_page.runJavaScript("document.body ? document.body.innerText : ''", self._on_check_text)
 
-    def _show_proxy_reply(self, failure: str, code: int, text: str) -> None:
+    def _show_proxy_reply(self, failure: str, refused: bool, code: int, text: str) -> None:
+        """A 200 only says that the proxy accepts the login. It points at the browser when the proxy refused (-111)
+        the same request from the browser: every other failure (a certificate, a lost connection) is not the proxy's."""
         if self.result.text() != failure:
             return
         if code == 200:
             listed = sanitize_vpn(self.win.settings.get("vpn"))["bypass"]
-            note = ("The proxy accepts your login when it is asked directly, so the fault is on "
-                    f"{APP_NAME}'s side." + (" Empty the list of direct sites, apply, and check again." if listed else ""))
+            note = "The proxy accepts your login when it is asked directly" + (
+                f", so the fault is on {APP_NAME}'s side." + (
+                    " Empty the list of direct sites, apply, and check again." if listed else "") if refused else ".")
         else:
             note = proxy_verdict(code, text)
         self._show_result(f"{failure} {note}", error=True)
@@ -16667,7 +16671,7 @@ class BrowserWindow(QMainWindow):
         self.restart_request = restart_request if restart_request is not None else {"requested": False}
         self._vpn_warned = False
         self._direct_offered: set[str] = set()
-        self._refusal_asked = False
+        self._refusal_asked: set[str] = set()
         self.profile = profile
         self.cookie_index = CookieIndex.of(profile)  # (main() made it already, before any page)
         self._cleaners: list[SiteDataCleaner] = []  # clearing site data, still running
@@ -17723,7 +17727,7 @@ class BrowserWindow(QMainWindow):
             self._load_succeeded(tab)
         if status == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus and info.errorCode() in PROXY_ERROR_CODES:
             if info.errorCode() == -111 and self.vpn is not None and self.vpn.kind == "http" and info.url().host():
-                self._explain_refusal(tab, info.url().host())
+                self._explain_refusal(tab, info.url())
             else:
                 self._warn_vpn_unreachable(tab)
         if tab.back_after_error and status != QWebEngineLoadingInfo.LoadStatus.LoadStartedStatus and not restored:
@@ -19001,21 +19005,22 @@ class BrowserWindow(QMainWindow):
         self.settings.set("vpn", sanitize_vpn(cfg))
         self.restart_browser()
 
-    def _explain_refusal(self, tab: Tab, host: str) -> None:
+    def _explain_refusal(self, tab: Tab, url: QUrl) -> None:
         """ERR_TUNNEL_CONNECTION_FAILED: the proxy answered and refused. Its own answer says why (proxy_reply). Only a
-        site that the proxy blocks (403) gets the offer to connect directly. A plan that is used up, a refused login
+        site that the proxy blocks (403) gets the offer to connect directly, and each site is asked about on its own
+        (_refusal_asked: the sites with a question on its way). A plan that is used up, a refused login
         and a proxy that is gone get the warning: no site leaves the VPN for them. Every other answer (a site that
         is down: 502) is about that one page, and its error page says so."""
-        site = site_of(host)
-        if self._refusal_asked or site in self._direct_offered:
+        site = site_of(url.host())
+        if site in self._refusal_asked or site in self._direct_offered:
             return
-        self._refusal_asked = True
+        self._refusal_asked.add(site)
         relay = _Relay(self)
         relay.done.connect(lambda reply: (relay.deleteLater(), self._on_proxy_reply(tab, site, *reply)))
-        ask_proxy(self.vpn, host, relay)
+        ask_proxy(self.vpn, url.host(), relay, url.port(443))
 
     def _on_proxy_reply(self, tab: Tab, site: str, code: int, text: str) -> None:
-        self._refusal_asked = False
+        self._refusal_asked.discard(site)
         if sip.isdeleted(tab):
             return
         if code == 403:

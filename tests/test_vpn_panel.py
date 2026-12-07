@@ -124,7 +124,7 @@ def test_the_direct_list_takes_host_names_only_and_a_refused_site_can_join_it(wi
     def bars() -> list[str]:
         return [b.text.text() for b in tab.findChildren(fg.InfoBar)]
 
-    monkeypatch.setattr(fg, "proxy_reply", lambda vpn, host: (403, "403 Forbidden"))
+    monkeypatch.setattr(fg, "proxy_reply", lambda vpn, host, port: (403, "403 Forbidden"))
     window._on_loading_changed(tab, Failed(-130))
     assert len(bars()) == 1 and "Can't connect through the VPN" in bars()[0]
     window._on_loading_changed(tab, Failed(-111))
@@ -250,8 +250,9 @@ def test_a_failed_connection_check_names_the_reason(window, fg):
 
 
 class FakeProxy(socketserver.ThreadingTCPServer):
-    """An HTTP proxy that only answers tunnel requests: 407 without the login me:secret, 403 for blocked.test,
-    200 for open.test, 502 for down.test, and 402 with a reason for every other site (a plan that is used up)."""
+    """An HTTP proxy that only answers tunnel requests: 407 without the login me:secret, 403 for a blocked.* site
+    and for every port but 443, 200 for open.test, 502 for down.test, and 402 with a reason for every other site (a
+    plan that is used up)."""
     allow_reuse_address = True
     daemon_threads = True
 
@@ -261,11 +262,11 @@ class FakeProxy(socketserver.ThreadingTCPServer):
             while b"\r\n\r\n" not in head and (chunk := self.request.recv(4096)):
                 head += chunk
             lines = head.decode("latin-1").split("\r\n")
-            host = lines[0].split(" ")[1].rsplit(":", 1)[0] if lines[0].startswith("CONNECT ") else ""
+            host, _, port = lines[0].split(" ")[1].rpartition(":") if lines[0].startswith("CONNECT ") else ("", "", "")
             login = "Proxy-Authorization: Basic " + base64.b64encode(b"me:secret").decode()
             if login not in lines:
                 answer = b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"x\"\r\n\r\n"
-            elif host.endswith("blocked.test"):
+            elif "blocked." in host or port != "443":
                 answer = b"HTTP/1.1 403 Forbidden\r\nX-Reason: client_connect_forbidden_host\r\n\r\n"
             elif host.endswith("open.test"):
                 answer = b"HTTP/1.1 200 Connection established\r\n\r\n"
@@ -284,7 +285,9 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
     """The owner's proxy refused every site. Chromium reports each refusal as ERR_TUNNEL_CONNECTION_FAILED, so each
     failed page offered to connect its site directly, and the connection check gave no reason. The proxy's own answer
     tells a blocked site (403: the offer) from a plan that is used up or a refused login (a warning, no offer) and
-    from a site that is down (502: the page's own error is enough)."""
+    from a site that is down (502: the page's own error is enough). Two sites that fail together each get their
+    answer, the question names the page's port (a proxy can block all ports but 443), and a 200 after a failure
+    that was not a refusal only says that the proxy accepts the login."""
     proxy = FakeProxy()
     port = proxy.server_address[1]
     vpn = fg.VpnEndpoint("custom", "http", "127.0.0.1", port, "me", "secret")
@@ -292,6 +295,7 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
     assert fg.proxy_reply(vpn, "www.google.com") == used_up
     assert fg.proxy_reply(vpn, "pay.blocked.test") == (403, "403 Forbidden (client_connect_forbidden_host)")
     assert fg.proxy_reply(vpn, "open.test") == (200, "200 Connection established")
+    assert fg.proxy_reply(vpn, "open.test", 8443)[0] == 403
     assert fg.proxy_reply(fg.VpnEndpoint("custom", "http", "127.0.0.1", port, "me", "wrong"), "open.test")[0] == 407
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))
@@ -303,12 +307,13 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
     window.show()
     tab = window.current_tab()
 
-    def refused(address: str):
-        class Failed:
-            status = staticmethod(lambda: fg.QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus)
-            errorCode = staticmethod(lambda: -111)
-            url = staticmethod(lambda: QUrl(address))
-        window._on_loading_changed(tab, Failed)
+    def refused(*addresses: str):
+        for address in addresses:
+            class Failed:
+                status = staticmethod(lambda: fg.QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus)
+                errorCode = staticmethod(lambda: -111)
+                url = staticmethod(lambda address=address: QUrl(address))
+            window._on_loading_changed(tab, Failed)
         wait_until(lambda: not window._refusal_asked, 10, "the proxy's own answer")
 
     def bars() -> list[str]:
@@ -327,6 +332,8 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
     assert len(bars()) == 1
     refused("https://pay.blocked.test/")
     assert len(bars()) == 2 and "Your proxy refused blocked.test" in bars()[1] and "Connect Directly" in buttons()
+    refused("https://blocked.example/", "https://open.test:8443/")
+    assert len(bars()) == 4 and all(any(f"refused {s}.</b>" in b for b in bars()) for s in ("blocked.example", "open.test"))
 
     window.vpn_button.click()
     panel = window.findChild(fg.VpnPanel)
@@ -337,4 +344,8 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
     wait_until(lambda: "The proxy answered" in panel.result.text(), 20, "the proxy's own answer in the panel")
     assert "(error -102)" in panel.result.text() and used_up[1] in panel.result.text()
     assert "plan can't be used" in panel.result.text()
+    for failed, note in ((True, f"so the fault is on {fg.APP_NAME}'s side."), (False, "asked directly.")):
+        panel._show_result("failed", error=True)
+        panel._show_proxy_reply("failed", failed, 200, "200 Connection established")
+        assert panel.result.text().endswith(note)
     proxy.shutdown()

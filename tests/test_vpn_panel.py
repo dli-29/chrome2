@@ -287,7 +287,9 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
     tells a blocked site (403: the offer) from a plan that is used up or a refused login (a warning, no offer) and
     from a site that is down (502: the page's own error is enough). Two sites that fail together each get their
     answer, the question names the page's port (a proxy can block all ports but 443), and a 200 after a failure
-    that was not a refusal only says that the proxy accepts the login."""
+    that was not a refusal only says that the proxy accepts the login. An answer that comes too late is not a proxy
+    that is gone, an earlier warning does not hide the next cause, and with no saved login (it was typed into the
+    browser's own dialog) the proxy's 407 says nothing: the site keeps its offer."""
     proxy = FakeProxy()
     port = proxy.server_address[1]
     vpn = fg.VpnEndpoint("custom", "http", "127.0.0.1", port, "me", "secret")
@@ -307,11 +309,11 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
     window.show()
     tab = window.current_tab()
 
-    def refused(*addresses: str):
+    def refused(*addresses: str, code: int = -111):
         for address in addresses:
             class Failed:
                 status = staticmethod(lambda: fg.QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus)
-                errorCode = staticmethod(lambda: -111)
+                errorCode = staticmethod(lambda: code)
                 url = staticmethod(lambda address=address: QUrl(address))
             window._on_loading_changed(tab, Failed)
         wait_until(lambda: not window._refusal_asked, 10, "the proxy's own answer")
@@ -324,16 +326,19 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
 
     refused("https://open.test/")
     refused("https://down.test/")
-    assert bars() == []
+    window._on_proxy_reply(tab, "slow.test", 0, "timed out")
+    assert bars() == [] and not window._vpn_warned
+    refused("https://www.google.com/", code=-130)
+    assert len(bars()) == 1 and "Can't connect through the VPN" in bars()[0]
     refused("https://www.google.com/")
-    assert len(bars()) == 1 and "Your proxy refuses connections" in bars()[0] and used_up[1] in bars()[0]
+    assert len(bars()) == 2 and "Your proxy refuses connections" in bars()[1] and used_up[1] in bars()[1]
     assert "Connect Directly" not in buttons()
     refused("https://mail.google.com/")
-    assert len(bars()) == 1
+    assert len(bars()) == 2
     refused("https://pay.blocked.test/")
-    assert len(bars()) == 2 and "Your proxy refused blocked.test" in bars()[1] and "Connect Directly" in buttons()
+    assert len(bars()) == 3 and "Your proxy refused blocked.test" in bars()[2] and "Connect Directly" in buttons()
     refused("https://blocked.example/", "https://open.test:8443/")
-    assert len(bars()) == 4 and all(any(f"refused {s}.</b>" in b for b in bars()) for s in ("blocked.example", "open.test"))
+    assert len(bars()) == 5 and all(any(f"refused {s}.</b>" in b for b in bars()) for s in ("blocked.example", "open.test"))
 
     window.vpn_button.click()
     panel = window.findChild(fg.VpnPanel)
@@ -348,4 +353,12 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
         panel._show_result("failed", error=True)
         panel._show_proxy_reply("failed", failed, 200, "200 Connection established")
         assert panel.result.text().endswith(note)
+
+    window.vpn = fg.VpnEndpoint("custom", "http", "127.0.0.1", port)
+    window._vpn_warned.clear()
+    refused("https://typed.test/")
+    assert len(bars()) == 6 and "Your proxy refused typed.test" in bars()[5] and window._vpn_warned == set()
+    panel._show_result("failed", error=True)
+    panel._show_proxy_reply("failed", True, 407, "407 Proxy Authentication Required")
+    assert panel.result.text() == "failed"
     proxy.shutdown()

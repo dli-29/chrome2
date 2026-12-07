@@ -109,7 +109,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.10.2"
+APP_VERSION = "1.10.3"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -11575,8 +11575,10 @@ class VpnPanel(Panel):
 
     def _show_proxy_reply(self, failure: str, refused: bool, code: int, text: str) -> None:
         """A 200 only says that the proxy accepts the login. It points at the browser when the proxy refused (-111)
-        the same request from the browser: every other failure (a certificate, a lost connection) is not the proxy's."""
-        if self.result.text() != failure:
+        the same request from the browser: every other failure (a certificate, a lost connection) is not the proxy's.
+        A 407 to a question that had no saved login to send says nothing."""
+        vpn = self.win.vpn
+        if self.result.text() != failure or code == 407 and not (vpn is not None and vpn.username):
             return
         if code == 200:
             listed = sanitize_vpn(self.win.settings.get("vpn"))["bypass"]
@@ -16669,7 +16671,7 @@ class BrowserWindow(QMainWindow):
         super().__init__()
         self.vpn = vpn  # the VPN/proxy this run was started with (None = direct)
         self.restart_request = restart_request if restart_request is not None else {"requested": False}
-        self._vpn_warned = False
+        self._vpn_warned: set[int] = set()
         self._direct_offered: set[str] = set()
         self._refusal_asked: set[str] = set()
         self.profile = profile
@@ -16689,6 +16691,7 @@ class BrowserWindow(QMainWindow):
         self._closing = False
         self._force_close = False
         self._unasked = False
+        self._leaving_fullscreen = False
         self._fullscreen_tab: Tab | None = None
         self._panel_before_fullscreen = False  # (Claude's panel was open when a page went full screen)
         self._active_tab: Tab | None = None   # the tab _activate() last showed (tab moves don't change it)
@@ -19008,9 +19011,12 @@ class BrowserWindow(QMainWindow):
     def _explain_refusal(self, tab: Tab, url: QUrl) -> None:
         """ERR_TUNNEL_CONNECTION_FAILED: the proxy answered and refused. Its own answer says why (proxy_reply). Only a
         site that the proxy blocks (403) gets the offer to connect directly, and each site is asked about on its own
-        (_refusal_asked: the sites with a question on its way). A plan that is used up, a refused login
-        and a proxy that is gone get the warning: no site leaves the VPN for them. Every other answer (a site that
-        is down: 502) is about that one page, and its error page says so."""
+        (_refusal_asked: the sites with a question on its way). A plan that is used up, a refused login and too many
+        connections get the warning, once for each: no site leaves the VPN for them. Every other answer (a site that
+        is down: 502) is about that one page, and its error page says so. So is no answer in time: the proxy answered
+        the browser a moment ago, and a proxy that is gone gives the browser another error. A 407 to a question that
+        had no saved login to send (the login was typed into the browser's own dialog) says nothing, and the site
+        gets the offer as it did before the proxy was asked."""
         site = site_of(url.host())
         if site in self._refusal_asked or site in self._direct_offered:
             return
@@ -19021,12 +19027,12 @@ class BrowserWindow(QMainWindow):
 
     def _on_proxy_reply(self, tab: Tab, site: str, code: int, text: str) -> None:
         self._refusal_asked.discard(site)
-        if sip.isdeleted(tab):
+        if sip.isdeleted(tab) or self.vpn is None:
             return
-        if code == 403:
+        if code == 403 or code == 407 and not self.vpn.username:
             self._offer_direct(tab, site)
-        elif code in PROXY_VERDICTS or not code:
-            self._warn_vpn_unreachable(tab, proxy_verdict(code, text) if code else "")
+        elif code in PROXY_VERDICTS:
+            self._warn_vpn_unreachable(tab, code, text)
 
     def _offer_direct(self, tab: Tab, site: str) -> None:
         """The proxy blocks this site (many paid proxies block payment pages)."""
@@ -19041,13 +19047,14 @@ class BrowserWindow(QMainWindow):
         bar.add_button("Connect Directly", lambda: (bar.dismiss(), self.connect_directly(site)), primary=True)
         tab.add_bar(bar)
 
-    def _warn_vpn_unreachable(self, tab: Tab, refusal: str = "") -> None:
-        if self._vpn_warned or self.vpn is None:
+    def _warn_vpn_unreachable(self, tab: Tab, code: int = 0, text: str = "") -> None:
+        """Once in a window for each cause: the proxy's status, or 0 for a proxy that isn't there."""
+        if code in self._vpn_warned or self.vpn is None:
             return
-        self._vpn_warned = True
+        self._vpn_warned.add(code)
         bar = InfoBar(icon("shield", P.WARNING),
-                      f"<b>Your proxy refuses connections.</b> {html.escape(refusal)} Pages won't load (your real "
-                      "connection is never used instead)." if refusal else
+                      f"<b>Your proxy refuses connections.</b> {html.escape(proxy_verdict(code, text))} Pages won't "
+                      "load (your real connection is never used instead)." if code else
                       f"<b>Can't connect through the VPN.</b> {html.escape(self.vpn.label)} isn't answering, so "
                       "pages won't load (your real connection is never used instead). Make sure it's running.",
                       "warning")
@@ -19326,11 +19333,19 @@ class BrowserWindow(QMainWindow):
         self._force_close = True
         self.close()
 
+    def _close_out_of_fullscreen(self) -> None:
+        self._leaving_fullscreen = False
+        self.close()
+
     def closeEvent(self, event) -> None:
         """A window in full screen leaves it first and closes when macOS has put it back on the desktop: a process
-        that ended or restarted inside a full-screen Space left a dead black Space in Mission Control."""
+        that ended or restarted inside a full-screen Space left a dead black Space in Mission Control. A second
+        request to close during that wait (Cmd+Q twice) waits with the first."""
         if self._closing:
             event.accept()
+            return
+        if self._leaving_fullscreen and not self._force_close:
+            event.ignore()
             return
         active = [i for i in self.downloads if i.active]
         if active and not (self._force_close or self._unasked):
@@ -19347,7 +19362,8 @@ class BrowserWindow(QMainWindow):
                 self._leave_html_fullscreen()
             self._reopen_fullscreen = self.isFullScreen()
             self.setWindowState(self.windowState() & ~Qt.WindowState.WindowFullScreen)
-            QTimer.singleShot(FULLSCREEN_EXIT_MS, self.close)
+            self._leaving_fullscreen = True
+            QTimer.singleShot(FULLSCREEN_EXIT_MS, self._close_out_of_fullscreen)
             event.ignore()
             return
         if self._fullscreen_tab is not None:

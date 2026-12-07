@@ -66,7 +66,8 @@ def test_a_window_in_full_screen_leaves_it_before_it_closes_and_comes_back_in_it
     """A process that ended or restarted inside a full-screen Space left a dead black "Fullscreen" Space in Mission
     Control (the restart after a VPN change did): the window leaves full screen first, closes after that, and the
     restart request holds. The next window opens in full screen again. Ctrl+C and a closed terminal (close_unasked)
-    take the same way; only the end of main() (close_now), with no event loop left, closes at once."""
+    take the same way, and a second request during the wait (Cmd+Q twice) waits with the first; only the end of
+    main() (close_now), with no event loop left, closes at once."""
     first = harness.window()
     session = first.session_path
     first.toggle_fullscreen()
@@ -87,6 +88,7 @@ def test_a_window_in_full_screen_leaves_it_before_it_closes_and_comes_back_in_it
     third.toggle_fullscreen()
     third.close_unasked()
     assert not third.isFullScreen() and not third._closing
+    assert not third.close() and not third._closing
     wait_until(lambda: sip.isdeleted(third) or third._closing, 10, "the window to close")
     assert json.loads(session.read_text())["fullscreen"] is True
 

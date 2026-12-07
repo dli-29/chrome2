@@ -66,13 +66,50 @@ def test_the_page_changes_settings_and_the_window_follows(fg, window, settings_p
     assert fg.P.ACCENT in qapp.styleSheet()
     assert poll_js(tab.page, "document.querySelector('.theme[aria-checked=true]').dataset.theme") == "ember"
     # custom colours
-    run_js(tab.page, """document.querySelector('.theme[data-theme=custom]').click();
-const i = document.querySelector('[data-custom=accent]'); i.value = '#33aa77'; i.dispatchEvent(new Event('change')); 1""")
+    run_js(tab.page, "document.querySelector('.theme[data-theme=custom]').click(); 1")
+    assert poll_js(tab.page, "document.querySelector('#custom').classList.contains('open') && !document.querySelector('#custom').inert")
+    run_js(tab.page, """document.querySelector('.chip[data-custom=accent]').click();
+const i = document.querySelector('#hex'); i.value = '33AA77'; i.dispatchEvent(new Event('change')); 1""")
     wait_until(lambda: fg.P.ACCENT == "#33aa77", 5, "the custom accent")
     assert settings.get("ui_theme") == "custom" and settings.get("ui_custom")["accent"] == "#33aa77"
     assert poll_js(tab.page, "getComputedStyle(document.querySelector('.theme.custom .swatch')).getPropertyValue('--a')"
                              ".trim() === '#33aa77'")  # the Custom tile shows the new colours
     assert fg.P.ON_ACCENT == "#ffffff"  # (a dark accent gets light text)
+    # a preset, then a drag across the colour square, change the chosen glow
+    run_js(tab.page, "document.querySelector('.chip[data-custom=\"1\"]').click(); document.querySelector('#presets button').click(); 1")
+    wait_until(lambda: settings.get("ui_custom")["glow"][1] == "#6d7cff", 5, "the preset")
+    run_js(tab.page, """{const sv = document.querySelector('#sv'), r = sv.getBoundingClientRect();
+const at = (type, x, y) => sv.dispatchEvent(new PointerEvent(type, {pointerId: 1, bubbles: true, clientX: r.left + x * r.width, clientY: r.top + y * r.height}));
+at('pointerdown', 0.1, 0.1); at('pointermove', 0.5, 0.5); at('pointerup', 0.99, 0.01);} 1""")
+    wait_until(lambda: settings.get("ui_custom")["glow"][1] not in ("#6d7cff",), 5, "the dragged colour")
+    glow = QColor(settings.get("ui_custom")["glow"][1])
+    assert glow.valueF() > 0.95 and glow.hsvSaturationF() > 0.9  # top right: bright and saturated
+    assert settings.get("ui_custom")["accent"] == "#33aa77"
+    # the keyboard: arrows on the hue bar turn the hue, and it's saved when the key comes up
+    before = settings.get("ui_custom")["glow"][1]
+    run_js(tab.page, """{const h = document.querySelector('#hue'); h.focus();
+for (const type of ['keydown', 'keydown', 'keyup']) h.dispatchEvent(new KeyboardEvent(type, {key: 'ArrowRight', shiftKey: true, bubbles: true}));} 1""")
+    wait_until(lambda: settings.get("ui_custom")["glow"][1] != before, 5, "the keyboard's colour")
+    assert QColor(settings.get("ui_custom")["glow"][1]).hsvHue() != QColor(before).hsvHue()
+    assert run_js(tab.page, "document.querySelector('#hue').tabIndex === 0 && document.querySelector('#sv').getAttribute('aria-valuetext')")
+    before = settings.get("ui_custom")["glow"][1]  # a key held while focus moves on: still saved
+    run_js(tab.page, """{const h = document.querySelector('#sv'); h.focus();
+h.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', shiftKey: true, bubbles: true})); h.blur();} 1""")
+    wait_until(lambda: settings.get("ui_custom")["glow"][1] != before, 5, "the colour saved on blur")
+    run_js(tab.page, "document.querySelector('.theme[data-theme=dusk]').click(); 1")
+    assert poll_js(tab.page, "document.querySelector('#custom').inert")
+
+
+def test_the_rail_scrolls_to_the_section(fg, window, settings_page):
+    """(Clicking a section in the rail did nothing: the link loaded the page again.)"""
+    tab = open_settings(window)
+    run_js(tab.page, "window.__same = 1; document.querySelector('#nav a[href=\"#network\"]').click(); 1")
+    assert poll_js(tab.page, "Math.abs(document.querySelector('#network').getBoundingClientRect().top - 28) < 4"
+                             " || innerHeight + scrollY >= document.documentElement.scrollHeight - 2", timeout=5)
+    assert run_js(tab.page, "window.__same === 1 && document.querySelector('#nav a[aria-current=true]').hash") == "#network"
+    assert not tab.url().hasFragment()
+    run_js(tab.page, "document.querySelector('#nav a[href=\"#appearance\"]').click(); 1")
+    assert poll_js(tab.page, "scrollY < 12 && document.querySelector('#nav a[aria-current=true]').hash === '#appearance'", timeout=5)
 
 
 def test_buttons_open_the_windows_dialogs(fg, window, settings_page, monkeypatch):
@@ -147,7 +184,75 @@ def test_the_tab_pill_glides(fg, window):
     bar.setCurrentIndex(0)
     assert bar.pill.state() == bar.pill.State.Running and bar.property("sliding") is True
     wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to arrive")
-    assert bar.pill.currentValue() == bar.pill_rect(0) and bar.property("sliding") is False
+    assert bar.pill_now() == bar.pill_rect(0) and bar.property("sliding") is False
+
+
+def test_the_pill_follows_tabs_that_open_and_close(fg, window):
+    """(It used to slide back, then jump; then it trailed behind the new tab. Now it grows in on the new tab at once.)"""
+    window.resize(700, 600)
+    window.show()
+    bar = window.tab_bar
+    for _ in range(3):
+        window.open_new_tab()
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to settle")
+    bar.repaint()
+    frames = []
+    bar.pill.valueChanged.connect(lambda *_: frames.append((bar.pill_now(), bar.pill_rect(bar.count() - 1))))
+    window.open_new_tab()  # the tabs get narrower
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to grow in")
+    assert len(frames) > 2 and all(abs(now.center().x() - tab.center().x()) < 0.5 for now, tab in frames)  # on it at once
+    assert [now.width() for now, _ in frames] == sorted(now.width() for now, _ in frames)  # growing
+    assert bar.pill_now() == bar.pill_rect(bar.currentIndex()) == bar.pill_rect(bar.count() - 1)
+    window.close_tab(window.current_tab())
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to arrive")
+    assert bar.pill_now() == bar.pill_rect(bar.currentIndex()) and bar.property("sliding") is False
+
+
+def test_a_second_switch_mid_glide_starts_where_the_pill_is(fg, window):
+    """(It used to start from a point toward the new tab: the pill jumped.)"""
+    window.resize(900, 600)
+    window.show()
+    bar = window.tab_bar
+    for _ in range(2):
+        window.open_new_tab()
+    wait_until(lambda: bar.pill.state() != bar.pill.State.Running, 3, "the pill to settle")
+    bar.repaint()
+    bar.setCurrentIndex(0)
+    spin(0.08)
+    bar.repaint()
+    drawn = bar._last_pill
+    bar.setCurrentIndex(1)
+    assert bar.pill_now() == drawn
+
+
+def test_releasing_off_the_close_button_cancels(fg, window):
+    from PyQt6.QtTest import QTest
+    window.show()
+    window.open_new_tab()
+    bar = window.tab_bar
+    spin(0.1)
+    closed = []
+    bar.tabCloseRequested.connect(closed.append)
+    button = bar.tabButton(0, bar.ButtonPosition.RightSide)
+    for off in (fg.QPoint(-6, 10), fg.QPoint(10, 40), fg.QPoint(25, 10)):  # left, below, the margin on its right
+        QTest.mousePress(button, fg.Qt.MouseButton.LeftButton, pos=fg.QPoint(10, 10))
+        QTest.mouseRelease(button, fg.Qt.MouseButton.LeftButton, pos=off)
+    assert closed == []
+
+
+def test_tab_contents_are_centred_in_the_pill(fg, window):
+    window.show()
+    bar = window.tab_bar
+    spin(0.1)
+    pill, label = bar.pill_rect(0), bar.label(0)
+    close = bar.tabButton(0, bar.ButtonPosition.RightSide).geometry()
+    icon_ = label.icon_rect().translated(label.pos())
+    assert icon_.center().x() - pill.left() == pytest.approx(pill.right() - (close.left() + fg.TabClose.SIZE / 2), abs=1)
+    assert pill.center().y() == pytest.approx(icon_.center().y() + 0.5, abs=1) == pytest.approx(close.center().y() + 0.5, abs=1)
+    closed = []
+    bar.tabCloseRequested.connect(closed.append)
+    bar.tabButton(0, bar.ButtonPosition.RightSide).click()
+    assert closed == [0]
 
 
 def test_toast_fades_in_and_out(fg, window):
@@ -156,3 +261,36 @@ def test_toast_fades_in_and_out(fg, window):
     assert toast.isVisible()
     wait_until(lambda: toast.fade.opacity() == 1.0, 3, "the toast to appear")
     wait_until(lambda: not toast.isVisible(), 3, "the toast to leave")
+
+
+def test_address_bar_icons_sit_in_the_middle_of_its_round_ends(fg, window, qapp):
+    window.show()
+    bar = window.url_bar
+    bar.identity.setVisible(True)
+    bar.star.setVisible(True)
+    spin(0.1)
+    buttons = [b for b in bar.findChildren(fg.QToolButton) if b.isVisible()]
+    assert buttons
+    half = bar.height() / 2
+    for button in buttons:  # the info button on the left, the star on the right
+        centre = button.geometry().center()
+        assert min(centre.x() + 0.5, bar.width() - centre.x() - 0.5) == pytest.approx(half, abs=1.5)
+        assert centre.y() + 0.5 == pytest.approx(half, abs=1)
+
+
+def test_claude_the_panels_and_new_tabs_follow_the_theme(fg, window):
+    """(The Claude panel, the VPN and notes panels kept the default theme's greys; a new tab flashed white.)"""
+    window.show()
+    window.toggle_agent_panel(True)
+    try:
+        window.settings.set("ui_theme", "ember")
+        window.apply_theme()
+        base = fg.THEMES["ember"][1]
+        assert fg.P.FRAME == base and fg.P.PANEL == fg._mix("#ffffff", base, .06) and fg.P.TOOLBAR == fg._mix("#ffffff", base, .045)
+        assert f"#Panel {{ background: {fg.P.PANEL}" in fg.QApplication.instance().styleSheet()  # VPN, notes, ...
+        assert f"#AgentPanel {{ background: {fg.P.TOOLBAR}" in window.agent_panel.styleSheet()
+        window.open_new_tab()
+        assert window.current_tab().page.backgroundColor() == QColor(fg.P.TOOLBAR)  # before the page paints: no flash
+    finally:
+        window.settings.set("ui_theme", fg.DEFAULT_THEME)
+        window.apply_theme()

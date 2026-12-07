@@ -235,6 +235,46 @@ def test_back_reload_and_navigation_act_on_the_focused_side(window):
     assert shows(a) == "one"
 
 
+def test_dragging_a_tab_onto_the_page_opens_a_split_view(window, fg):
+    """(Like cmux: drag a tab down onto a half of the page; an outline glides to show where it will open.)"""
+    window.resize(1200, 800)
+    window.show()
+    a, b, c = open_tabs(window, "a", "b", "c")
+    window.focus_tab(a)
+    bar, zone, content = window.tab_bar, window.content.drop_zone, window.content
+
+    def at(kind, point, buttons=Qt.MouseButton.LeftButton):
+        pos = QPointF(point)
+        button = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else Qt.MouseButton.LeftButton
+        QApplication.sendEvent(bar, QMouseEvent(kind, pos, bar.mapToGlobal(pos), button, buttons, Qt.KeyboardModifier.NoModifier))
+        QApplication.processEvents()
+
+    def glide(frm, to):
+        for i in range(1, 9):
+            at(QEvent.Type.MouseMove, frm + (to - frm) * (i / 8))
+
+    strip = QPointF(bar.tabRect(2).center())
+    right = QPointF(content.mapTo(bar, fg.QPoint(content.width() * 3 // 4, content.height() // 2)))
+    left = QPointF(content.mapTo(bar, fg.QPoint(content.width() // 4, content.height() // 2)))
+    at(QEvent.Type.MouseButtonPress, strip)
+    glide(strip, right)
+    spin(0.45)
+    assert zone.isVisible() and zone.side == "right" and zone.opacity == 1.0 and zone.now() == zone.target("right")
+    assert bar.tabRect(2).contains(strip.toPoint())  # the tab went back to its place in the strip
+    glide(right, left)
+    spin(0.45)
+    assert zone.side == "left" and zone.now() == zone.target("left")
+    glide(left, strip)  # back on the strip: the outline fades away
+    spin(0.35)
+    assert not zone.isVisible()
+    glide(strip, right)
+    at(QEvent.Type.MouseButtonRelease, right, Qt.MouseButton.NoButton)
+    spin(0.5)
+    assert c.split is not None and c.split.tabs == [a, c] and window.current_tab() is c
+    assert order(window) == [a, c, b] and not zone.isVisible()
+    assert window._split_side(c, bar.mapToGlobal(right.toPoint())) == ""  # (already in a split view)
+
+
 def test_add_split_for_the_current_tab_opens_a_new_tab_beside_it(window, fg):
     a, b = open_tabs(window, "a", "b")
     window.focus_tab(b)

@@ -144,6 +144,7 @@ def open_panel(window, client: FakeClient):
     window.toggle_agent_panel(True)
     panel = window.agent_panel
     panel.session.client_factory = lambda: client
+    wait_until(lambda: window._agent_slide is None, 3, "the panel to slide in")  # (the pages resize meanwhile)
     return panel
 
 
@@ -629,10 +630,38 @@ def test_toolbar_button_and_shortcut_toggle_the_panel(window):
     panel = window.agent_panel
     assert panel is not None and panel.isVisible() and window.agent_button.isChecked()
     assert window.side_split.indexOf(panel) == 1 and window.side_split.indexOf(window.content) == 0
+    wait_until(lambda: panel.width() >= 300 and panel.graphicsEffect() is None, 3, "the panel to slide in")
+    assert window.agent_button.isChecked()
     window.act_agent.trigger()
-    assert not panel.isVisible() and not window.agent_button.isChecked()
+    assert not window.agent_button.isChecked()
+    wait_until(lambda: not panel.isVisible(), 3, "the panel to slide away")
     window.toggle_agent_panel()
     assert panel.isVisible()
+    wait_until(lambda: panel.width() >= 300 and panel.minimumWidth() == 300, 3, "the panel to slide in again")
+    assert all(c.isVisible() for c in panel.corners)  # a rounded card of its own
+
+
+def test_claude_panel_keeps_its_width_and_reopens_mid_close(window):
+    window.resize(1400, 800)
+    window.show()
+    window.toggle_agent_panel(True)
+    panel = window.agent_panel
+    wait_until(lambda: window._agent_slide is None, 3, "the panel to slide in")
+    total = sum(window.side_split.sizes())
+    window.side_split.setSizes([total - 520, 520])  # the user drags it wider
+    dragged = panel.width()
+    assert dragged > 480
+    window.toggle_agent_panel()
+    wait_until(lambda: not panel.isVisible(), 3, "the panel to slide away")
+    window.toggle_agent_panel()
+    wait_until(lambda: window._agent_slide is None, 3, "the panel to slide in again")
+    assert abs(panel.width() - dragged) <= 2
+    window.toggle_agent_panel()  # closing...
+    assert window._agent_slide is not None and panel.isVisible()
+    window.toggle_agent_panel()  # ...and a second click opens it again
+    assert window.agent_button.isChecked()
+    wait_until(lambda: window._agent_slide is None, 3, "the panel to slide back in")
+    assert panel.isVisible() and abs(panel.width() - dragged) <= 2
 
 
 # ── the keyboard focus when a run ends ────────────────────────────────────────────────────

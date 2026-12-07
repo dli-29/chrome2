@@ -2928,6 +2928,7 @@ class SiteDataCleaner(QObject):
         self._workers = min(self.PARALLEL, len(self.queue))
         for _ in range(self._workers):
             page = QWebEnginePage(self.profile, self)
+            page.proxyAuthenticationRequired.connect(WebPage.answer_proxy)
             page.settings().setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, False)
             page.loadFinished.connect(lambda ok, p=page: p._on_load(ok))
             self._next(page)
@@ -8136,14 +8137,21 @@ class WebPage(QWebEnginePage):
     proxy_login: tuple[str, str] | None = None
     _proxy_answered: dict[str, float] = {}
 
-    def _on_authentication(self, url: QUrl, authenticator: QAuthenticator, proxy: str = "") -> None:
-        """Ask for a login. The VPN's saved login answers the proxy by itself, once per address: the proxy asks every
-        request that starts before the first answer is cached, and a second ask for one address means a refusal."""
+    @classmethod
+    def answer_proxy(cls, url: QUrl, authenticator: QAuthenticator, _host: str = "") -> bool:
+        """The VPN's saved login answers the proxy by itself, once per address: the proxy asks every request that
+        starts before the first answer is cached, and a second ask for one address means a refusal. Every page that
+        loads from the web needs this, the hidden ones too."""
         now = time.monotonic()
-        if proxy and self.proxy_login and now - self._proxy_answered.get(url.toString(), -math.inf) > 5:
-            self._proxy_answered[url.toString()] = now
-            authenticator.setUser(self.proxy_login[0])
-            authenticator.setPassword(self.proxy_login[1])
+        if not cls.proxy_login or now - cls._proxy_answered.get(url.toString(), -math.inf) <= 5:
+            return False
+        cls._proxy_answered[url.toString()] = now
+        authenticator.setUser(cls.proxy_login[0])
+        authenticator.setPassword(cls.proxy_login[1])
+        return True
+
+    def _on_authentication(self, url: QUrl, authenticator: QAuthenticator, proxy: str = "") -> None:
+        if proxy and self.answer_proxy(url, authenticator):
             return
         dialog = QDialog(self._dialog_parent())
         dialog.setWindowTitle("Authentication Required")
@@ -11226,12 +11234,26 @@ class VpnEndpoint:
         return f"{name} ({self.host}:{self.port})"
 
 
+class DirectList(QNetworkProxyFactory):
+    """The VPN for Qt's own requests (extension downloads), except for the sites on the direct list."""
+
+    def __init__(self, proxy: QNetworkProxy, direct: list[str]):
+        super().__init__()
+        self.proxy, self.direct = proxy, direct
+
+    def queryProxy(self, query) -> list[QNetworkProxy]:
+        host = query.peerHostName().lower()
+        if any(host == h or host.endswith("." + h) for h in self.direct):
+            return [QNetworkProxy(QNetworkProxy.ProxyType.NoProxy)]
+        return [self.proxy]
+
+
 def sanitize_vpn(raw) -> dict:
     cfg = {"mode": "off", "type": "socks5", "host": "", "port": 1080, "username": "", "password": "", "bypass": []}
     if isinstance(raw, dict):
         if isinstance(raw.get("bypass"), list):
-            cfg["bypass"] = sorted({h.lower() for h in raw["bypass"]
-                                    if isinstance(h, str) and re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", h)})
+            hosts = {bytes(QUrl.toAce(h)).decode() for h in raw["bypass"] if isinstance(h, str)}
+            cfg["bypass"] = sorted(h for h in hosts if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", h))
         if raw.get("mode") in ("off", "tor", "warp", "custom"):
             cfg["mode"] = raw["mode"]
         if raw.get("type") in ("socks5", "http"):
@@ -11449,6 +11471,7 @@ class VpnPanel(Panel):
         self._show_result("Checking…")
         if self.check_page is None:
             self.check_page = QWebEnginePage(self.win.profile, self)
+            self.check_page.proxyAuthenticationRequired.connect(WebPage.answer_proxy)
             self.check_page.loadFinished.connect(self._on_check_loaded)
         self._check_step = "trace"
         self._check_info: dict = {}
@@ -19635,7 +19658,7 @@ def main(argv: list[str] | None = None) -> int:
     profile.installUrlSchemeHandler(b"foxglove", pages)
     extensions = ExtensionsController(profile, profile_dir / "extensions.json", profile_dir / "extension-staging", user_agent)
     if vpn is not None:
-        extensions._nam.setProxy(proxy)
+        extensions._nam.setProxyFactory(DirectList(proxy, vpn_cfg["bypass"]))
 
     restart_request = {"requested": False}
     window = BrowserWindow(profile, settings, bookmarks, history, favicons, extensions,

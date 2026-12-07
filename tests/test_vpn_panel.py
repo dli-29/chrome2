@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import json
 import os
 import subprocess
@@ -11,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from PyQt6.QtCore import QUrl
+from PyQt6.QtNetwork import QAuthenticator, QNetworkAccessManager, QNetworkProxy, QNetworkProxyQuery
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QPushButton
 
@@ -89,14 +91,15 @@ def test_the_direct_list_takes_host_names_only_and_a_refused_site_can_join_it(wi
                            "bypass": ["Stripe.com", "a.b;*", "<-loopback>", "x.y --no-proxy-server", 5, "stripe.com", "nodot"]})
     assert cfg["bypass"] == ["stripe.com"]
     assert fg.sanitize_vpn({"bypass": "stripe.com"})["bypass"] == []
+    assert fg.sanitize_vpn({"bypass": ["B\u00fccher.de"]})["bypass"] == ["xn--bcher-kva.de"]  # (what Chromium matches)
     window.settings.set("vpn", cfg)
     window.vpn = fg.vpn_endpoint(cfg, probe=False)
     window.show()
     window.vpn_button.click()
     panel = window.findChild(fg.VpnPanel)
     assert panel.bypass.text() == "stripe.com" and panel._config() == cfg
-    panel.bypass.setText("https://Buy.Stripe.com/pay, link.com  bad_host")
-    assert panel._config()["bypass"] == ["buy.stripe.com", "link.com"]
+    panel.bypass.setText("https://Buy.Stripe.com/pay, link.com  bad_host b\u00fccher.de")
+    assert panel._config()["bypass"] == ["buy.stripe.com", "link.com", "xn--bcher-kva.de"]
     panel.close()
 
     restarts = []
@@ -126,6 +129,42 @@ def test_the_direct_list_takes_host_names_only_and_a_refused_site_can_join_it(wi
     assert len(bars()) == 2 and "Your proxy refused paypal.com" in bars()[1]
     next(b for b in tab.findChildren(QPushButton) if b.text() == "Connect Directly").click()
     assert window.settings.get("vpn")["bypass"] == ["paypal.com", "stripe.com"] and restarts == [1]
+
+
+def test_hidden_pages_and_extension_downloads_follow_the_direct_list_too(window, fg, monkeypatch):
+    """With a direct list Qt forgets the application proxy and its login: every page that loads from the web answers
+    the proxy itself (the VPN panel's check and the site-data cleaner use plain pages), and the extension downloader
+    gets the proxy with the same exceptions."""
+    monkeypatch.setattr(fg.WebPage, "proxy_login", ("me", "secret"))
+    monkeypatch.setattr(fg.WebPage, "_proxy_answered", {})
+    first, again, other = QAuthenticator(), QAuthenticator(), QAuthenticator()
+    assert fg.WebPage.answer_proxy(QUrl("http://a.test/x"), first) and (first.user(), first.password()) == ("me", "secret")
+    assert not fg.WebPage.answer_proxy(QUrl("http://a.test/x"), again) and again.user() == ""  # refused: no loop
+    assert fg.WebPage.answer_proxy(QUrl("http://a.test/y"), other)
+
+    loads = []
+    monkeypatch.setattr(fg.QWebEnginePage, "load", lambda page, url: loads.append(page))
+    window.show()
+    window.vpn_button.click()
+    panel = window.findChild(fg.VpnPanel)
+    panel._check()
+    cleaner = fg.SiteDataCleaner(window.profile, ["https://a.test"], thorough=True, parent=window)
+    cleaner.start()
+    hidden = [panel.check_page, *cleaner.findChildren(fg.QWebEnginePage)]
+    assert len(hidden) == 2 and loads == [panel.check_page]
+    assert all(page.receivers(page.proxyAuthenticationRequired) == 1 for page in hidden)
+    panel.close()
+
+    proxy = QNetworkProxy(QNetworkProxy.ProxyType.HttpProxy, "p.example", 8080)
+    nam = QNetworkAccessManager()
+    nam.setProxyFactory(fg.DirectList(proxy, ["stripe.com"]))
+    gc.collect()
+
+    def via(url: str) -> QNetworkProxy:
+        return nam.proxyFactory().queryProxy(QNetworkProxyQuery(QUrl(url)))[0]
+
+    assert via("https://stripe.com/").type() == via("https://Buy.Stripe.com/x").type() == QNetworkProxy.ProxyType.NoProxy
+    assert via("https://notstripe.com/").hostName() == via("https://stripe.com.evil.test/").hostName() == "p.example"
 
 
 def test_sites_on_the_direct_list_skip_the_proxy_and_the_rest_still_log_in_to_it(tmp_path):

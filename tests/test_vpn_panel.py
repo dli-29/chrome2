@@ -131,8 +131,11 @@ def test_the_direct_list_takes_host_names_only_and_a_refused_site_can_join_it(wi
 def test_sites_on_the_direct_list_skip_the_proxy_and_the_rest_still_log_in_to_it(tmp_path):
     """The real main(). Qt's application proxy has no exceptions, so with a direct list the proxy goes to Chromium as
     --proxy-server/--proxy-bypass-list, which Qt WebEngine follows only in system-configuration mode; the proxy's
-    username and password must still be sent without a prompt."""
+    username and password must still be sent without a prompt. A direct page (a Stripe checkout) starts many proxied
+    requests at once, and the proxy asks each of them for the login before the first answer is cached."""
     seen: list[str] = []
+    login = "Basic " + base64.b64encode(b"me:secret").decode()
+    together = threading.Barrier(6)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args) -> None:
@@ -141,14 +144,20 @@ def test_sites_on_the_direct_list_skip_the_proxy_and_the_rest_still_log_in_to_it
         def do_GET(self) -> None:
             seen.append(self.path)
             proxied = self.path.startswith("http://")
-            login = self.headers.get("Proxy-Authorization") == "Basic " + base64.b64encode(b"me:secret").decode()
-            body = (b"<!doctype html><title>wait</title><body>via proxy<script>fetch('http://direct.test/x')"
-                    b".then(r => r.text(), e => 'failed').then(t => { document.body.append(' + ' + t);"
-                    b" document.title = 'done'; })</script>") if proxied else b"direct"
-            self.send_response(200 if login or not proxied else 407)
-            if proxied and not login:
-                self.send_header("Proxy-Authenticate", 'Basic realm="test"')
+            refused = proxied and self.headers.get("Proxy-Authorization") != login
+            body = b"via proxy" if proxied else (
+                b"<!doctype html><title>wait</title><body>direct<script>Promise.all([1, 2, 3, 4, 5, 6].map(n => "
+                b"fetch('http://p' + n + '.test/x').then(r => r.text(), e => 'failed'))).then(all => {"
+                b" document.body.append(' + ' + all.join(' + ')); document.title = 'done'; })</script>")
+            if refused:
+                try:
+                    together.wait(5)
+                except threading.BrokenBarrierError:
+                    pass
                 body = b""
+            self.send_response(407 if refused else 200)
+            if refused:
+                self.send_header("Proxy-Authenticate", 'Basic realm="test"')
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -169,11 +178,11 @@ def test_sites_on_the_direct_list_skip_the_proxy_and_the_rest_still_log_in_to_it
                QTWEBENGINE_CHROMIUM_FLAGS=f'--no-sandbox --host-resolver-rules="MAP direct.test 127.0.0.1:{port}"')
     try:
         done = subprocess.run([sys.executable, str(Path(__file__).with_name("site_driver.py")), "text",
-                               "http://proxied.test", str(out)], env=env, capture_output=True, text=True, timeout=90)
+                               "http://direct.test", str(out)], env=env, capture_output=True, text=True, timeout=90)
     finally:
         httpd.shutdown()
         httpd.server_close()
     assert out.exists(), done.stderr[-3000:]
-    assert out.read_text() == "via proxy + direct"
-    assert "http://proxied.test/text" in seen and "/x" in seen
+    assert out.read_text() == "direct" + " + via proxy" * 6
+    assert "/text" in seen and {f"http://p{n}.test/x" for n in range(1, 7)} <= set(seen)
     assert not any(path.startswith("http://direct.test") for path in seen)

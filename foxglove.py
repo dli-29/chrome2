@@ -8134,11 +8134,14 @@ class WebPage(QWebEnginePage):
             pass
 
     proxy_login: tuple[str, str] | None = None
-    _proxy_login_at = 0.0
+    _proxy_answered: dict[str, float] = {}
 
     def _on_authentication(self, url: QUrl, authenticator: QAuthenticator, proxy: str = "") -> None:
-        if proxy and self.proxy_login and time.monotonic() - self._proxy_login_at > 5:
-            self._proxy_login_at = time.monotonic()
+        """Ask for a login. The VPN's saved login answers the proxy by itself, once per address: the proxy asks every
+        request that starts before the first answer is cached, and a second ask for one address means a refusal."""
+        now = time.monotonic()
+        if proxy and self.proxy_login and now - self._proxy_answered.get(url.toString(), -math.inf) > 5:
+            self._proxy_answered[url.toString()] = now
             authenticator.setUser(self.proxy_login[0])
             authenticator.setPassword(self.proxy_login[1])
             return

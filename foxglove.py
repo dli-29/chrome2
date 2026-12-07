@@ -109,8 +109,9 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.0"
+APP_VERSION = "1.10"
 IS_MAC = sys.platform == "darwin"
+FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
 TRANSLUCENT_POPUPS = sys.platform in ("darwin", "win32")
 NEWTAB = "foxglove://newtab"
@@ -2170,6 +2171,7 @@ class Settings(QObject):
         "homepage": "",
         "restore_session": True,
         "show_bookmarks_bar": True,
+        "fullscreen_toolbar": True,
         "download_dir": "",
         "ask_download_location": False,
         "website_appearance": "dark",
@@ -7099,6 +7101,8 @@ class SettingsPage(NewTabPage):
     def render(self) -> str:
         values = {"NONCE": secrets.token_urlsafe(16), "LOGO": LOGO_SVG, "APP": html.escape(APP_NAME),
                   "VERSION": html.escape(APP_VERSION),
+                  "ENGINE": html.escape(f"Qt {QT_VERSION_STR} · Chromium {qWebEngineChromiumVersion()} · "
+                                        f"Python {sys.version.split()[0]}"),
                   "STATE": json.dumps(dict(self.state(), token=self.token)).replace("<", "\\u003c")}
         return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], SETTINGS_HTML)
 
@@ -7633,7 +7637,6 @@ body { margin: 0; background: var(--base); color: var(--text); font: 14px/1.45 -
 .nav a[aria-current="true"] { color: var(--text); }
 .nav .pill { position: absolute; left: 0; right: 0; top: 0; height: 34px; border-radius: 9px; background: rgba(255,255,255,.1);
   transition: transform .38s var(--ease), height .38s var(--ease); }
-.version { margin: auto 0 0 12px; color: var(--text-3); font-size: 12px; }
 
 main { padding: 36px 0 30vh; animation: rise .6s .08s var(--ease) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
@@ -7745,9 +7748,8 @@ input[type=text]::placeholder { color: var(--text-3); }
   <div class="nav" id="nav"><span class="pill" id="pill"></span>
     <a href="#appearance">Appearance</a><a href="#startup">On startup</a><a href="#search">Search engine</a>
     <a href="#privacy">Privacy and security</a><a href="#autofill">Autofill and passwords</a><a href="#downloads">Downloads</a>
-    <a href="#network">VPN and proxy</a><a href="#performance">Performance</a>
+    <a href="#network">VPN and proxy</a><a href="#performance">Performance</a><a href="#about">About {{APP}}</a>
   </div>
-  <div class="version">{{APP}} {{VERSION}}</div>
 </nav>
 <main>
 <section id="appearance"><h2>Appearance</h2><div class="group">
@@ -7812,6 +7814,10 @@ input[type=text]::placeholder { color: var(--text-3); }
 <section id="performance"><h2>Performance</h2><div class="group">
   <label class="row"><span class="text"><b>Memory Saver</b><span>Background tabs you haven't used for an hour give back their memory. They reload when you go back to them.</span></span>
     <input type="checkbox" class="switch" data-key="memory_saver"></label>
+</div></section>
+
+<section id="about"><h2>About {{APP}}</h2><div class="group">
+  <div class="row"><span class="text"><b id="version">Version {{VERSION}}</b><span>{{ENGINE}}</span></span></div>
 </div></section>
 </main>
 </div>
@@ -11476,7 +11482,7 @@ class VpnPanel(Panel):
         if self.check_page is None:
             self.check_page = QWebEnginePage(self.win.profile, self)
             self.check_page.proxyAuthenticationRequired.connect(WebPage.proxy_answer())
-            self.check_page.loadFinished.connect(self._on_check_loaded)
+            self.check_page.loadingChanged.connect(self._on_check_loaded)
         self._check_step = "trace"
         self._check_info: dict = {}
         self.check_page.load(QUrl("https://www.cloudflare.com/cdn-cgi/trace"))
@@ -11488,12 +11494,15 @@ class VpnPanel(Panel):
             self.check_button.setEnabled(True)
             self._show_result("No answer - this connection isn't working right now.", error=True)
 
-    def _on_check_loaded(self, ok: bool) -> None:
-        if self.check_button.isEnabled():
+    def _on_check_loaded(self, info: QWebEngineLoadingInfo) -> None:
+        """A failed check names Chromium's reason: it tells a refused login, a refused site and a dead proxy apart."""
+        status = info.status()
+        if self.check_button.isEnabled() or status == QWebEngineLoadingInfo.LoadStatus.LoadStartedStatus:
             return  # timed out already
-        if not ok:
+        if status != QWebEngineLoadingInfo.LoadStatus.LoadSucceededStatus:
             self.check_button.setEnabled(True)
-            self._show_result("Couldn't reach the internet through this connection.", error=True)
+            self._show_result("Couldn't reach the internet through this connection: "
+                              f"{info.errorString() or 'no answer'} (error {info.errorCode()}).", error=True)
             return
         self.check_page.runJavaScript("document.body ? document.body.innerText : ''", self._on_check_text)
 
@@ -16602,6 +16611,10 @@ class BrowserWindow(QMainWindow):
         self._active_tab: Tab | None = None   # the tab _activate() last showed (tab moves don't change it)
         self._keep_focus = False              # activating the side of a split view you clicked into
         self._state_before_fullscreen = Qt.WindowState.WindowNoState
+        self._reopen_fullscreen = False
+        self._toolbar_watch = QTimer(self)
+        self._toolbar_watch.setInterval(100)
+        self._toolbar_watch.timeout.connect(self._watch_toolbar)
         self._printer: QPrinter | None = None
         self._dialogs: dict[str, QDialog] = {}
         self._command_actions: list[QAction] = []
@@ -16811,9 +16824,12 @@ class BrowserWindow(QMainWindow):
         self.act_zoom_out = a("Zoom Out", self.zoom_out, ["Ctrl+-"])
         self.act_zoom_reset = a("Actual Size", self.zoom_reset, ["Ctrl+0"])
         self.act_bookmark = a("Bookmark Current Tab…", self.bookmark_current_page, ["Ctrl+D"])
-        self.act_bookmarks_bar = a("Bookmarks Toolbar", lambda: self.set_bookmarks_bar_visible(not self.settings.get("show_bookmarks_bar")),
+        self.act_bookmarks_bar = a("Always Show Bookmarks Bar", lambda: self.set_bookmarks_bar_visible(not self.settings.get("show_bookmarks_bar")),
                                    ["Ctrl+Shift+B"], checkable=True)
         self.act_bookmarks_bar.setChecked(self.settings.get("show_bookmarks_bar"))
+        self.act_toolbar = a("Always Show Toolbar in Full Screen",
+                             lambda: self.settings.set("fullscreen_toolbar", self.act_toolbar.isChecked()), checkable=True)
+        self.act_toolbar.setChecked(bool(self.settings.get("fullscreen_toolbar")))
         self.act_manage_bookmarks = a("Manage Bookmarks", self.show_bookmarks_manager, ["Ctrl+Shift+O"])
         self.act_history = a("Show All History", self.show_history, ["Ctrl+Shift+H"] + ([] if mac else ["Ctrl+H"]))
         self.act_clear_data = a("Clear Recent History…", lambda: run_dialog(ClearDataDialog(self)),
@@ -16925,7 +16941,7 @@ class BrowserWindow(QMainWindow):
                      self.act_save, self.act_print, None, self.act_quit):
             file_menu.addSeparator() if item is None else file_menu.addAction(item)
         view_menu = self.mac_menubar.addMenu("View")
-        for item in (self.act_bookmarks_bar, None, self.act_reload, self.act_hard_reload, None, self.act_zoom_in,
+        for item in (self.act_bookmarks_bar, self.act_toolbar, None, self.act_reload, self.act_hard_reload, None, self.act_zoom_in,
                      self.act_zoom_out, self.act_zoom_reset, None, self.act_fullscreen, None, self.act_source,
                      self.act_devtools):
             view_menu.addSeparator() if item is None else view_menu.addAction(item)
@@ -17871,6 +17887,8 @@ class BrowserWindow(QMainWindow):
         elif key == "show_bookmarks_bar":
             self._sync_bookmarks_bar()
             self.act_bookmarks_bar.setChecked(bool(self.settings.get("show_bookmarks_bar")))
+        elif key == "fullscreen_toolbar":
+            self._sync_toolbar()
         elif key == "force_dark_pages":
             self.apply_force_dark()
 
@@ -17890,6 +17908,38 @@ class BrowserWindow(QMainWindow):
         else:
             self._state_before_fullscreen = self.windowState()
             self.showFullScreen()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._sync_toolbar()
+
+    def _sync_toolbar(self) -> None:
+        """Chrome's "Always Show Toolbar in Full Screen": when it is off, full screen hides the tabs and the address
+        bar. The pointer at the top edge of the screen, or a jump to the address bar, brings them back while they are
+        in use. They take their room from the page (Chrome lays them over it)."""
+        if self._fullscreen_tab is not None:
+            return
+        auto = self.isFullScreen() and not self.settings.get("fullscreen_toolbar")
+        if auto != self._toolbar_watch.isActive():
+            self._toolbar_watch.start() if auto else self._toolbar_watch.stop()
+            self._show_toolbar(not auto)
+
+    def _show_toolbar(self, shown: bool) -> None:
+        for widget in (self.tab_strip, self.nav_bar, self.separator):
+            widget.setVisible(shown)
+        self._sync_bookmarks_bar()
+
+    def _watch_toolbar(self) -> None:
+        if self._fullscreen_tab is not None:
+            return
+        y = self.mapFromGlobal(QCursor.pos()).y()
+        if self.nav_bar.isHidden():
+            if y <= 1:
+                self._show_toolbar(True)
+        elif (y > self.content.mapTo(self, QPoint(0, 0)).y() + 8 and not self.url_bar.hasFocus()
+              and QApplication.activePopupWidget() is None):
+            self._show_toolbar(False)
 
     # ── navigation ──────────────────────────────────────────────────────────────────────
     def _navigate_from_url_bar(self, text: str) -> None:
@@ -17934,6 +17984,8 @@ class BrowserWindow(QMainWindow):
 
     def focus_url_bar(self) -> None:
         if self._fullscreen_tab is None:
+            if self.nav_bar.isHidden():
+                self._show_toolbar(True)
             self.url_bar.setFocus(Qt.FocusReason.ShortcutFocusReason)
             self.url_bar.selectAll()
 
@@ -18102,9 +18154,10 @@ class BrowserWindow(QMainWindow):
         self.act_bookmarks_bar.setChecked(bool(visible))
 
     def _sync_bookmarks_bar(self) -> None:
-        """Shown when the user wants it and there is something on it (an empty bar is hidden)."""
+        """Shown with the toolbar when the user wants it and there is something on it (an empty bar is hidden)."""
         if self._fullscreen_tab is None:
-            self.bookmarks_bar.setVisible(bool(self.settings.get("show_bookmarks_bar") and self.bookmarks.children("toolbar")))
+            self.bookmarks_bar.setVisible(bool(not self.nav_bar.isHidden() and self.settings.get("show_bookmarks_bar")
+                                               and self.bookmarks.children("toolbar")))
 
     def add_bookmark_node_to_menu(self, menu: QMenu, node: dict) -> None:
         if node["type"] == "folder":
@@ -18854,7 +18907,7 @@ class BrowserWindow(QMainWindow):
     def restart_browser(self) -> None:
         """Restart Foxglove (how VPN changes are applied); session restore brings every tab back."""
         self.restart_request["requested"] = True
-        if not self.close():  # e.g. the user chose to keep running downloads
+        if not self.close() and not self._force_close:  # e.g. the user chose to keep running downloads
             self.restart_request["requested"] = False
 
     def turn_vpn_off(self) -> None:
@@ -19099,6 +19152,7 @@ class BrowserWindow(QMainWindow):
             "splits": [[a, b, round(self.tab_at(a).split.ratio, 4)] for a, b in self.tab_bar.split_pairs()],
             "closed_tabs": self.closed_tabs[-MAX_CLOSED_TABS:],
             "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
+            "fullscreen": self._reopen_fullscreen,
         }
 
     def save_session(self) -> None:
@@ -19120,6 +19174,8 @@ class BrowserWindow(QMainWindow):
             screen = QGuiApplication.primaryScreen().availableGeometry()
             self.resize(min(1440, int(screen.width() * 0.86)), min(920, int(screen.height() * 0.9)))
             self.move(screen.center() - self.rect().center())
+        if data.get("fullscreen") is True:
+            self.setWindowState(self.windowState() | Qt.WindowState.WindowFullScreen)
         closed = data.get("closed_tabs")
         self.closed_tabs = [e for e in closed if isinstance(e, dict)] if isinstance(closed, list) else []
         entries = data.get("tabs") if isinstance(data.get("tabs"), list) else []
@@ -19157,6 +19213,8 @@ class BrowserWindow(QMainWindow):
         self.close()
 
     def closeEvent(self, event) -> None:
+        """A window in full screen leaves it first and closes when macOS has put it back on the desktop: a process
+        that ended or restarted inside a full-screen Space left a dead black Space in Mission Control."""
         if self._closing:
             event.accept()
             return
@@ -19169,6 +19227,15 @@ class BrowserWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
+        if self.isFullScreen() and not self._force_close:
+            self._force_close = True
+            if self._fullscreen_tab is not None:
+                self._leave_html_fullscreen()
+            self._reopen_fullscreen = self.isFullScreen()
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowFullScreen)
+            QTimer.singleShot(FULLSCREEN_EXIT_MS, self.close)
+            event.ignore()
+            return
         if self._fullscreen_tab is not None:
             self._leave_html_fullscreen()
         self.save_session()  # the important part: tabs + history are written before anything is torn down
@@ -19179,6 +19246,7 @@ class BrowserWindow(QMainWindow):
         self._session_timer.stop()
         self._autosave.stop()
         self._sleeper.stop()
+        self._toolbar_watch.stop()
         self.bookmarks.flush()
         self.settings.save()
         self.extensions.save()

@@ -112,6 +112,15 @@ def test_the_rail_scrolls_to_the_section(fg, window, settings_page):
     assert poll_js(tab.page, "scrollY < 12 && document.querySelector('#nav a[aria-current=true]').hash === '#appearance'", timeout=5)
 
 
+def test_the_page_names_the_version(fg, window, settings_page):
+    """(The owner replaces foxglove.py by hand: the page tells which copy runs, at any window width.)"""
+    window.resize(700, 800)
+    tab = open_settings(window)
+    shown = run_js(tab.page, "(e => e.getClientRects().length ? e.textContent : '')(document.querySelector('#version'))")
+    assert shown == f"Version {fg.APP_VERSION}" and fg.APP_VERSION != "1.0"
+    assert "Chromium 1" in run_js(tab.page, "document.querySelector('#about').textContent")
+
+
 def test_buttons_open_the_windows_dialogs(fg, window, settings_page, monkeypatch):
     opened = []
     monkeypatch.setattr(window, "show_vpn_panel", lambda *a, **k: opened.append("vpn"))

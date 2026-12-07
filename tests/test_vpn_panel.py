@@ -5,6 +5,7 @@ import base64
 import gc
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -16,7 +17,7 @@ from PyQt6.QtNetwork import QAuthenticator, QNetworkAccessManager, QNetworkProxy
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QPushButton
 
-from helpers import spin
+from helpers import spin, wait_until
 
 
 def test_vpn_panel_stays_until_the_shield_is_clicked_again(window, fg):
@@ -226,3 +227,17 @@ def test_sites_on_the_direct_list_skip_the_proxy_and_the_rest_still_log_in_to_it
     assert out.read_text() == "direct" + " + via proxy" * 6
     assert "/text" in seen and {f"http://p{n}.test/x" for n in range(1, 7)} <= set(seen)
     assert not any(path.startswith("http://direct.test") for path in seen)
+
+
+def test_a_failed_connection_check_names_the_reason(window, fg):
+    """The owner's pages stopped loading through the proxy and the check only said that it failed. Chromium's reason
+    tells a dead proxy, a refused login and a refused site apart."""
+    window.show()
+    window.vpn_button.click()
+    panel = window.findChild(fg.VpnPanel)
+    panel._check()
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        panel.check_page.load(QUrl(f"http://127.0.0.1:{closed.getsockname()[1]}/"))
+    wait_until(lambda: panel.check_button.isEnabled(), 20, "the check to end")
+    assert "ERR_CONNECTION_REFUSED (error -102)" in panel.result.text(), panel.result.text()

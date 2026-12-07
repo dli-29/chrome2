@@ -109,7 +109,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.10"
+APP_VERSION = "1.10.1"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -11299,6 +11299,66 @@ def vpn_endpoint(cfg: dict, probe: bool = True) -> VpnEndpoint | None:
     return None
 
 
+PROXY_VERDICTS = {
+    402: "your proxy plan can't be used now. Its data is used up or a payment failed: look in your proxy account",
+    403: "the proxy blocks this site",
+    407: "the proxy doesn't accept the login. The user name or password changed, or this proxy address is no longer "
+         "in your account's list",
+    429: "too many connections at once for your proxy plan",
+}
+
+
+def proxy_reply(vpn: VpnEndpoint, host: str, timeout: float = 8.0) -> tuple[int, str]:
+    """An HTTP proxy's own answer to a tunnel request for *host* with the saved login: (status, text), or (0, why)
+    when it gave none. Chromium reports every refusal as ERR_TUNNEL_CONNECTION_FAILED and hides the status that tells
+    a blocked site (403), a plan that is used up (402) and a refused login (407) apart. The text is the proxy's:
+    only plain characters are kept."""
+    host = bytes(QUrl.toAce(host)).decode() or host
+    request = f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n"
+    if vpn.username:
+        login = base64.b64encode(f"{vpn.username}:{vpn.password}".encode()).decode()
+        request += f"Proxy-Authorization: Basic {login}\r\n"
+    reply = b""
+    try:
+        with socket.create_connection((vpn.host, vpn.port), timeout=timeout) as link:
+            link.sendall((request + "\r\n").encode())
+            while len(reply) < 8192 and (chunk := link.recv(4096)):
+                reply += chunk
+                if b"\r\n\r\n" in reply:
+                    if reply[9:12] == b"200":
+                        break
+                    link.settimeout(0.5)
+    except OSError as error:
+        if not reply:
+            return 0, re.sub(r"[^\w .,:()/'-]", "", str(error))[:80]
+    text = reply.decode("latin-1")
+    status = re.match(r"HTTP/\d\.\d (\d{3}) ?([^\r\n]*)", text)
+    if status is None:
+        return 0, "not an HTTP proxy's answer"
+    reason = re.search(r"\b[a-z]+(?:_[a-z0-9]+)+\b", text[status.end():])
+    answer = f"{status[1]} {status[2].strip()}"[:60] + (f" ({reason[0][:60]})" if reason else "")
+    return int(status[1]), re.sub(r"[^\w .,:()/'-]", "", answer)
+
+
+def ask_proxy(vpn: VpnEndpoint, host: str, relay: _Relay) -> None:
+    """proxy_reply() off the GUI thread: relay.done carries its answer. A relay that died with its owner drops it."""
+    def work() -> None:
+        reply = proxy_reply(vpn, host)
+        try:
+            relay.done.emit(reply)
+        except RuntimeError:
+            pass
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def proxy_verdict(code: int, text: str) -> str:
+    if not code:
+        return f"The proxy gave no answer ({text})."
+    verdict = PROXY_VERDICTS.get(code)
+    return f"The proxy answered “{text}”" + (f": {verdict}." if verdict else ".")
+
+
 class NotesPanel(Panel):
     """A notepad, saved as you type; like the VPN panel it stays open until its button is clicked again."""
 
@@ -11495,16 +11555,33 @@ class VpnPanel(Panel):
             self._show_result("No answer - this connection isn't working right now.", error=True)
 
     def _on_check_loaded(self, info: QWebEngineLoadingInfo) -> None:
-        """A failed check names Chromium's reason: it tells a refused login, a refused site and a dead proxy apart."""
+        """A failed check names Chromium's reason, and then the answer that an HTTP proxy itself gives."""
         status = info.status()
         if self.check_button.isEnabled() or status == QWebEngineLoadingInfo.LoadStatus.LoadStartedStatus:
             return  # timed out already
         if status != QWebEngineLoadingInfo.LoadStatus.LoadSucceededStatus:
             self.check_button.setEnabled(True)
-            self._show_result("Couldn't reach the internet through this connection: "
-                              f"{info.errorString() or 'no answer'} (error {info.errorCode()}).", error=True)
+            failure = ("Couldn't reach the internet through this connection: "
+                       f"{info.errorString() or 'no answer'} (error {info.errorCode()}).")
+            self._show_result(failure, error=True)
+            vpn = self.win.vpn
+            if vpn is not None and vpn.kind == "http":
+                relay = _Relay(self)
+                relay.done.connect(lambda reply: (relay.deleteLater(), self._show_proxy_reply(failure, *reply)))
+                ask_proxy(vpn, "www.cloudflare.com", relay)
             return
         self.check_page.runJavaScript("document.body ? document.body.innerText : ''", self._on_check_text)
+
+    def _show_proxy_reply(self, failure: str, code: int, text: str) -> None:
+        if self.result.text() != failure:
+            return
+        if code == 200:
+            listed = sanitize_vpn(self.win.settings.get("vpn"))["bypass"]
+            note = ("The proxy accepts your login when it is asked directly, so the fault is on "
+                    f"{APP_NAME}'s side." + (" Empty the list of direct sites, apply, and check again." if listed else ""))
+        else:
+            note = proxy_verdict(code, text)
+        self._show_result(f"{failure} {note}", error=True)
 
     def _on_check_text(self, text) -> None:
         if sip.isdeleted(self) or self.check_button.isEnabled():
@@ -16590,6 +16667,7 @@ class BrowserWindow(QMainWindow):
         self.restart_request = restart_request if restart_request is not None else {"requested": False}
         self._vpn_warned = False
         self._direct_offered: set[str] = set()
+        self._refusal_asked = False
         self.profile = profile
         self.cookie_index = CookieIndex.of(profile)  # (main() made it already, before any page)
         self._cleaners: list[SiteDataCleaner] = []  # clearing site data, still running
@@ -16606,6 +16684,7 @@ class BrowserWindow(QMainWindow):
         self.certificate_exceptions: set[str] = set()
         self._closing = False
         self._force_close = False
+        self._unasked = False
         self._fullscreen_tab: Tab | None = None
         self._panel_before_fullscreen = False  # (Claude's panel was open when a page went full screen)
         self._active_tab: Tab | None = None   # the tab _activate() last showed (tab moves don't change it)
@@ -17643,8 +17722,8 @@ class BrowserWindow(QMainWindow):
         if restored:
             self._load_succeeded(tab)
         if status == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus and info.errorCode() in PROXY_ERROR_CODES:
-            if info.errorCode() == -111 and self.vpn is not None and info.url().host():
-                self._offer_direct(tab, site_of(info.url().host()))
+            if info.errorCode() == -111 and self.vpn is not None and self.vpn.kind == "http" and info.url().host():
+                self._explain_refusal(tab, info.url().host())
             else:
                 self._warn_vpn_unreachable(tab)
         if tab.back_after_error and status != QWebEngineLoadingInfo.LoadStatus.LoadStartedStatus and not restored:
@@ -18907,7 +18986,7 @@ class BrowserWindow(QMainWindow):
     def restart_browser(self) -> None:
         """Restart Foxglove (how VPN changes are applied); session restore brings every tab back."""
         self.restart_request["requested"] = True
-        if not self.close() and not self._force_close:  # e.g. the user chose to keep running downloads
+        if not self.close() and not self._unasked:  # e.g. the user chose to keep running downloads
             self.restart_request["requested"] = False
 
     def turn_vpn_off(self) -> None:
@@ -18922,8 +19001,30 @@ class BrowserWindow(QMainWindow):
         self.settings.set("vpn", sanitize_vpn(cfg))
         self.restart_browser()
 
+    def _explain_refusal(self, tab: Tab, host: str) -> None:
+        """ERR_TUNNEL_CONNECTION_FAILED: the proxy answered and refused. Its own answer says why (proxy_reply). Only a
+        site that the proxy blocks (403) gets the offer to connect directly. A plan that is used up, a refused login
+        and a proxy that is gone get the warning: no site leaves the VPN for them. Every other answer (a site that
+        is down: 502) is about that one page, and its error page says so."""
+        site = site_of(host)
+        if self._refusal_asked or site in self._direct_offered:
+            return
+        self._refusal_asked = True
+        relay = _Relay(self)
+        relay.done.connect(lambda reply: (relay.deleteLater(), self._on_proxy_reply(tab, site, *reply)))
+        ask_proxy(self.vpn, host, relay)
+
+    def _on_proxy_reply(self, tab: Tab, site: str, code: int, text: str) -> None:
+        self._refusal_asked = False
+        if sip.isdeleted(tab):
+            return
+        if code == 403:
+            self._offer_direct(tab, site)
+        elif code in PROXY_VERDICTS or not code:
+            self._warn_vpn_unreachable(tab, proxy_verdict(code, text) if code else "")
+
     def _offer_direct(self, tab: Tab, site: str) -> None:
-        """ERR_TUNNEL_CONNECTION_FAILED: the proxy answered and refused this site (many paid proxies block payment pages)."""
+        """The proxy blocks this site (many paid proxies block payment pages)."""
         if site in self._direct_offered:
             return
         self._direct_offered.add(site)
@@ -18935,11 +19036,13 @@ class BrowserWindow(QMainWindow):
         bar.add_button("Connect Directly", lambda: (bar.dismiss(), self.connect_directly(site)), primary=True)
         tab.add_bar(bar)
 
-    def _warn_vpn_unreachable(self, tab: Tab) -> None:
+    def _warn_vpn_unreachable(self, tab: Tab, refusal: str = "") -> None:
         if self._vpn_warned or self.vpn is None:
             return
         self._vpn_warned = True
         bar = InfoBar(icon("shield", P.WARNING),
+                      f"<b>Your proxy refuses connections.</b> {html.escape(refusal)} Pages won't load (your real "
+                      "connection is never used instead)." if refusal else
                       f"<b>Can't connect through the VPN.</b> {html.escape(self.vpn.label)} isn't answering, so "
                       "pages won't load (your real connection is never used instead). Make sure it's running.",
                       "warning")
@@ -19208,7 +19311,13 @@ class BrowserWindow(QMainWindow):
             self.new_tab(self._home_url())
 
     # ── quitting ────────────────────────────────────────────────────────────────────────
+    def close_unasked(self) -> None:
+        """Ctrl+C, or the terminal that runs the browser was closed: no question about downloads."""
+        self._unasked = True
+        self.close()
+
     def close_now(self) -> None:
+        """At once, with no question and no wait: the end of main(), when no event loop runs any more."""
         self._force_close = True
         self.close()
 
@@ -19219,7 +19328,7 @@ class BrowserWindow(QMainWindow):
             event.accept()
             return
         active = [i for i in self.downloads if i.active]
-        if active and not self._force_close:
+        if active and not (self._force_close or self._unasked):
             answer = QMessageBox.question(
                 self, "Downloads in Progress",
                 f"{len(active)} download{'s are' if len(active) > 1 else ' is'} still in progress. Quit and cancel "
@@ -19228,7 +19337,7 @@ class BrowserWindow(QMainWindow):
                 event.ignore()
                 return
         if self.isFullScreen() and not self._force_close:
-            self._force_close = True
+            self._unasked = True
             if self._fullscreen_tab is not None:
                 self._leave_html_fullscreen()
             self._reopen_fullscreen = self.isFullScreen()
@@ -19744,7 +19853,7 @@ def main(argv: list[str] | None = None) -> int:
     # Ctrl+C in the terminal (or a stop request from VS Code) closes the window cleanly so nothing is lost.
     def handle_signal(*_args) -> None:
         if not sip.isdeleted(window):
-            QTimer.singleShot(0, window.close_now)
+            QTimer.singleShot(0, window.close_unasked)
 
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):  # SIGHUP: the terminal running Foxglove was closed
         if hasattr(signal, name):

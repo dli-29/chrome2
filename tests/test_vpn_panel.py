@@ -6,6 +6,7 @@ import gc
 import json
 import os
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -123,11 +124,16 @@ def test_the_direct_list_takes_host_names_only_and_a_refused_site_can_join_it(wi
     def bars() -> list[str]:
         return [b.text.text() for b in tab.findChildren(fg.InfoBar)]
 
+    monkeypatch.setattr(fg, "proxy_reply", lambda vpn, host: (403, "403 Forbidden"))
     window._on_loading_changed(tab, Failed(-130))
     assert len(bars()) == 1 and "Can't connect through the VPN" in bars()[0]
     window._on_loading_changed(tab, Failed(-111))
     window._on_loading_changed(tab, Failed(-111))
-    assert len(bars()) == 2 and "Your proxy refused paypal.com" in bars()[1]
+    wait_until(lambda: len(bars()) == 2, 10, "the proxy's own answer")
+    assert "Your proxy refused paypal.com" in bars()[1]
+    window._on_loading_changed(tab, Failed(-111))
+    spin(0.3)
+    assert len(bars()) == 2
     next(b for b in tab.findChildren(QPushButton) if b.text() == "Connect Directly").click()
     assert window.settings.get("vpn")["bypass"] == ["paypal.com", "stripe.com"] and restarts == [1]
 
@@ -241,3 +247,94 @@ def test_a_failed_connection_check_names_the_reason(window, fg):
         panel.check_page.load(QUrl(f"http://127.0.0.1:{closed.getsockname()[1]}/"))
     wait_until(lambda: panel.check_button.isEnabled(), 20, "the check to end")
     assert "ERR_CONNECTION_REFUSED (error -102)" in panel.result.text(), panel.result.text()
+
+
+class FakeProxy(socketserver.ThreadingTCPServer):
+    """An HTTP proxy that only answers tunnel requests: 407 without the login me:secret, 403 for blocked.test,
+    200 for open.test, 502 for down.test, and 402 with a reason for every other site (a plan that is used up)."""
+    allow_reuse_address = True
+    daemon_threads = True
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self) -> None:
+            head = b""
+            while b"\r\n\r\n" not in head and (chunk := self.request.recv(4096)):
+                head += chunk
+            lines = head.decode("latin-1").split("\r\n")
+            host = lines[0].split(" ")[1].rsplit(":", 1)[0] if lines[0].startswith("CONNECT ") else ""
+            login = "Proxy-Authorization: Basic " + base64.b64encode(b"me:secret").decode()
+            if login not in lines:
+                answer = b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"x\"\r\n\r\n"
+            elif host.endswith("blocked.test"):
+                answer = b"HTTP/1.1 403 Forbidden\r\nX-Reason: client_connect_forbidden_host\r\n\r\n"
+            elif host.endswith("open.test"):
+                answer = b"HTTP/1.1 200 Connection established\r\n\r\n"
+            elif host.endswith("down.test"):
+                answer = b"HTTP/1.1 502 Bad Gateway\r\n\r\n"
+            else:
+                answer = b"HTTP/1.1 402 Payment Required\r\nContent-Length: 44\r\n\r\n<b>client_connect_out_of_bandwidth</b> \x07&lt;"
+            self.request.sendall(answer)
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), self.Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(window, fg, monkeypatch):
+    """The owner's proxy refused every site. Chromium reports each refusal as ERR_TUNNEL_CONNECTION_FAILED, so each
+    failed page offered to connect its site directly, and the connection check gave no reason. The proxy's own answer
+    tells a blocked site (403: the offer) from a plan that is used up or a refused login (a warning, no offer) and
+    from a site that is down (502: the page's own error is enough)."""
+    proxy = FakeProxy()
+    port = proxy.server_address[1]
+    vpn = fg.VpnEndpoint("custom", "http", "127.0.0.1", port, "me", "secret")
+    used_up = (402, "402 Payment Required (client_connect_out_of_bandwidth)")
+    assert fg.proxy_reply(vpn, "www.google.com") == used_up
+    assert fg.proxy_reply(vpn, "pay.blocked.test") == (403, "403 Forbidden (client_connect_forbidden_host)")
+    assert fg.proxy_reply(vpn, "open.test") == (200, "200 Connection established")
+    assert fg.proxy_reply(fg.VpnEndpoint("custom", "http", "127.0.0.1", port, "me", "wrong"), "open.test")[0] == 407
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        dead = fg.VpnEndpoint("custom", "http", "127.0.0.1", closed.getsockname()[1])
+    assert fg.proxy_reply(dead, "open.test")[0] == 0
+    assert "plan can't be used" in fg.proxy_verdict(*used_up) and "no answer" in fg.proxy_verdict(0, "refused")
+
+    window.vpn = vpn
+    window.show()
+    tab = window.current_tab()
+
+    def refused(address: str):
+        class Failed:
+            status = staticmethod(lambda: fg.QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus)
+            errorCode = staticmethod(lambda: -111)
+            url = staticmethod(lambda: QUrl(address))
+        window._on_loading_changed(tab, Failed)
+        wait_until(lambda: not window._refusal_asked, 10, "the proxy's own answer")
+
+    def bars() -> list[str]:
+        return [b.text.text() for b in tab.findChildren(fg.InfoBar)]
+
+    def buttons() -> list[str]:
+        return [b.text() for b in tab.findChildren(QPushButton)]
+
+    refused("https://open.test/")
+    refused("https://down.test/")
+    assert bars() == []
+    refused("https://www.google.com/")
+    assert len(bars()) == 1 and "Your proxy refuses connections" in bars()[0] and used_up[1] in bars()[0]
+    assert "Connect Directly" not in buttons()
+    refused("https://mail.google.com/")
+    assert len(bars()) == 1
+    refused("https://pay.blocked.test/")
+    assert len(bars()) == 2 and "Your proxy refused blocked.test" in bars()[1] and "Connect Directly" in buttons()
+
+    window.vpn_button.click()
+    panel = window.findChild(fg.VpnPanel)
+    panel._check()
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        panel.check_page.load(QUrl(f"http://127.0.0.1:{closed.getsockname()[1]}/"))
+    wait_until(lambda: "The proxy answered" in panel.result.text(), 20, "the proxy's own answer in the panel")
+    assert "(error -102)" in panel.result.text() and used_up[1] in panel.result.text()
+    assert "plan can't be used" in panel.result.text()
+    proxy.shutdown()

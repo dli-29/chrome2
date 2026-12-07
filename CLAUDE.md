@@ -31,11 +31,18 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   system-configuration mode, which forgets the application proxy: every page then answers the proxy login itself
   (`WebPage.proxy_answer()`; connect one on any new plain `QWebEnginePage` that loads from the web) and the extensions'
   downloader gets the proxy and the exceptions from `DirectList`. Without a list nothing changes.
+- A proxy that refuses: Chromium reports every refusal of an HTTP proxy as ERR_TUNNEL_CONNECTION_FAILED (-111) and
+  hides the status. `proxy_reply()` asks the proxy itself (off the GUI thread, `ask_proxy`) and gets the status and
+  the provider's reason. Only a 403 (the proxy blocks that site) gives the "Connect Directly" offer; 402/407/429 are
+  about the proxy account and give a warning; the failed Check Connection in the VPN panel shows the same answer.
+  A 200 there means the proxy is fine and the fault is in the browser (suspect the direct-list mode).
 - `Backdrop` (the theme glow behind the chrome) is still on purpose: animated, it repainted the whole chrome 25
   times a second (about 10% of a core at idle). Don't add always-on timers that repaint the chrome.
 - Full screen: a window in full screen leaves it before it closes (`closeEvent`, `FULLSCREEN_EXIT_MS`; the session's
   `fullscreen` key opens the next window in it again). A process that ended or restarted (`os.execv`) inside a macOS
   full-screen Space left a dead black Space in Mission Control. The fix is not yet confirmed on a real Mac.
+  Ctrl+C and a closed terminal use `close_unasked()` (no download question, but full screen is left first);
+  `close_now()` is only for the end of `main()`, when no event loop runs.
   `fullscreen_toolbar` (View > Always Show Toolbar in Full Screen) off: `_sync_toolbar` hides the chrome in full
   screen and `_watch_toolbar` shows it while the pointer is at the top edge.
 - `anthropic` and `keyring` are optional imports: the browser must still start without them.
@@ -72,5 +79,5 @@ and anonymous downloads.
 - Match the dense, typed, short-comment style of foxglove.py. Add a regression test for every bug fix.
 - Keep cost down: work solo unless asked for agents/workflows, run only the related test files for small changes.
 - Bump `APP_VERSION` with every pull request (`1.<pull request number>`): Settings > About shows it, and the owner
-  uses it to tell which copy of the file runs.
+  uses it to tell which copy of the file runs. Each later file sent from the same pull request adds `.1`, `.2`.
 - The "Chrome 2" name and Google Chrome logo are for personal use only; don't help publish/distribute it as Chrome.

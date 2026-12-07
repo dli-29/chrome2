@@ -65,7 +65,8 @@ def test_the_toolbar_hides_in_full_screen_when_the_view_menu_says_so(window, fg,
 def test_a_window_in_full_screen_leaves_it_before_it_closes_and_comes_back_in_it(harness, fg):
     """A process that ended or restarted inside a full-screen Space left a dead black "Fullscreen" Space in Mission
     Control (the restart after a VPN change did): the window leaves full screen first, closes after that, and the
-    restart request holds. The next window opens in full screen again."""
+    restart request holds. The next window opens in full screen again. Ctrl+C and a closed terminal (close_unasked)
+    take the same way; only the end of main() (close_now), with no event loop left, closes at once."""
     first = harness.window()
     session = first.session_path
     first.toggle_fullscreen()
@@ -80,4 +81,16 @@ def test_a_window_in_full_screen_leaves_it_before_it_closes_and_comes_back_in_it
     assert second.close() and second._closing
     assert json.loads(session.read_text())["fullscreen"] is False
     wait_until(lambda: sip.isdeleted(second), 10, "the window to go")
-    assert not harness.window().isFullScreen()
+
+    third = harness.window()
+    assert not third.isFullScreen()
+    third.toggle_fullscreen()
+    third.close_unasked()
+    assert not third.isFullScreen() and not third._closing
+    wait_until(lambda: sip.isdeleted(third) or third._closing, 10, "the window to close")
+    assert json.loads(session.read_text())["fullscreen"] is True
+
+    last = harness.window()
+    assert last.isFullScreen()
+    last.close_now()
+    assert last._closing

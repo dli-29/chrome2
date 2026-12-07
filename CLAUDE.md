@@ -29,7 +29,7 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - VPN direct list (`vpn.bypass` in settings, sites that skip the proxy): Qt's application proxy has no exceptions, so
   with a list `main()` passes `--proxy-server`/`--proxy-bypass-list`. Qt WebEngine follows those only in
   system-configuration mode, which forgets the application proxy: every page then answers the proxy login itself
-  (`WebPage.answer_proxy`; connect it on any new plain `QWebEnginePage` that loads from the web) and the extensions'
+  (`WebPage.proxy_answer()`; connect one on any new plain `QWebEnginePage` that loads from the web) and the extensions'
   downloader gets the proxy and the exceptions from `DirectList`. Without a list nothing changes.
 - `Backdrop` (the theme glow behind the chrome) is still on purpose: animated, it repainted the whole chrome 25
   times a second (about 10% of a core at idle). Don't add always-on timers that repaint the chrome.

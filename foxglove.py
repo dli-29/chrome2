@@ -2928,7 +2928,7 @@ class SiteDataCleaner(QObject):
         self._workers = min(self.PARALLEL, len(self.queue))
         for _ in range(self._workers):
             page = QWebEnginePage(self.profile, self)
-            page.proxyAuthenticationRequired.connect(WebPage.answer_proxy)
+            page.proxyAuthenticationRequired.connect(WebPage.proxy_answer())
             page.settings().setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, False)
             page.loadFinished.connect(lambda ok, p=page: p._on_load(ok))
             self._next(page)
@@ -8061,6 +8061,7 @@ class WebPage(QWebEnginePage):
         super().__init__(profile, parent)
         self.certificateError.connect(self._on_certificate_error)
         self.authenticationRequired.connect(self._on_authentication)
+        self._answer_proxy = self.proxy_answer()
         self.proxyAuthenticationRequired.connect(lambda url, auth, host: self._on_authentication(url, auth, proxy=host))
 
     def javaScriptConsoleMessage(self, level, message, line, source) -> None:  # keep the terminal quiet
@@ -8135,23 +8136,26 @@ class WebPage(QWebEnginePage):
             pass
 
     proxy_login: tuple[str, str] | None = None
-    _proxy_answered: dict[str, float] = {}
 
     @classmethod
-    def answer_proxy(cls, url: QUrl, authenticator: QAuthenticator, _host: str = "") -> bool:
-        """The VPN's saved login answers the proxy by itself, once per address: the proxy asks every request that
-        starts before the first answer is cached, and a second ask for one address means a refusal. Every page that
-        loads from the web needs this, the hidden ones too."""
-        now = time.monotonic()
-        if not cls.proxy_login or now - cls._proxy_answered.get(url.toString(), -math.inf) <= 5:
-            return False
-        cls._proxy_answered[url.toString()] = now
-        authenticator.setUser(cls.proxy_login[0])
-        authenticator.setPassword(cls.proxy_login[1])
-        return True
+    def proxy_answer(cls):
+        """A slot for one page's proxyAuthenticationRequired: the VPN's saved login answers the proxy by itself, once
+        per address. The proxy asks every request that starts before the first answer is cached, and a second ask for
+        one address from one page means a refusal. Every page that loads from the web needs one, the hidden ones too."""
+        answered: dict[str, float] = {}
+
+        def answer(url: QUrl, authenticator: QAuthenticator, _host: str = "") -> bool:
+            now = time.monotonic()
+            if not cls.proxy_login or now - answered.get(url.toString(), -math.inf) <= 5:
+                return False
+            answered[url.toString()] = now
+            authenticator.setUser(cls.proxy_login[0])
+            authenticator.setPassword(cls.proxy_login[1])
+            return True
+        return answer
 
     def _on_authentication(self, url: QUrl, authenticator: QAuthenticator, proxy: str = "") -> None:
-        if proxy and self.answer_proxy(url, authenticator):
+        if proxy and self._answer_proxy(url, authenticator):
             return
         dialog = QDialog(self._dialog_parent())
         dialog.setWindowTitle("Authentication Required")
@@ -11471,7 +11475,7 @@ class VpnPanel(Panel):
         self._show_result("Checking…")
         if self.check_page is None:
             self.check_page = QWebEnginePage(self.win.profile, self)
-            self.check_page.proxyAuthenticationRequired.connect(WebPage.answer_proxy)
+            self.check_page.proxyAuthenticationRequired.connect(WebPage.proxy_answer())
             self.check_page.loadFinished.connect(self._on_check_loaded)
         self._check_step = "trace"
         self._check_info: dict = {}

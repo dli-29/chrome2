@@ -91,7 +91,7 @@ def test_the_direct_list_takes_host_names_only_and_a_refused_site_can_join_it(wi
                            "bypass": ["Stripe.com", "a.b;*", "<-loopback>", "x.y --no-proxy-server", 5, "stripe.com", "nodot"]})
     assert cfg["bypass"] == ["stripe.com"]
     assert fg.sanitize_vpn({"bypass": "stripe.com"})["bypass"] == []
-    assert fg.sanitize_vpn({"bypass": ["B\u00fccher.de"]})["bypass"] == ["xn--bcher-kva.de"]  # (what Chromium matches)
+    assert fg.sanitize_vpn({"bypass": ["B\u00fccher.de"]})["bypass"] == ["xn--bcher-kva.de"]
     window.settings.set("vpn", cfg)
     window.vpn = fg.vpn_endpoint(cfg, probe=False)
     window.show()
@@ -134,13 +134,14 @@ def test_the_direct_list_takes_host_names_only_and_a_refused_site_can_join_it(wi
 def test_hidden_pages_and_extension_downloads_follow_the_direct_list_too(window, fg, monkeypatch):
     """With a direct list Qt forgets the application proxy and its login: every page that loads from the web answers
     the proxy itself (the VPN panel's check and the site-data cleaner use plain pages), and the extension downloader
-    gets the proxy with the same exceptions."""
+    gets the proxy with the same exceptions. A second ask for one address from one page is a refusal; two tabs that
+    load one address at the same time are not."""
     monkeypatch.setattr(fg.WebPage, "proxy_login", ("me", "secret"))
-    monkeypatch.setattr(fg.WebPage, "_proxy_answered", {})
+    page, other_page = fg.WebPage.proxy_answer(), fg.WebPage.proxy_answer()
     first, again, other = QAuthenticator(), QAuthenticator(), QAuthenticator()
-    assert fg.WebPage.answer_proxy(QUrl("http://a.test/x"), first) and (first.user(), first.password()) == ("me", "secret")
-    assert not fg.WebPage.answer_proxy(QUrl("http://a.test/x"), again) and again.user() == ""  # refused: no loop
-    assert fg.WebPage.answer_proxy(QUrl("http://a.test/y"), other)
+    assert page(QUrl("http://a.test/x"), first) and (first.user(), first.password()) == ("me", "secret")
+    assert not page(QUrl("http://a.test/x"), again) and again.user() == ""
+    assert page(QUrl("http://a.test/y"), other) and other_page(QUrl("http://a.test/x"), QAuthenticator())
 
     loads = []
     monkeypatch.setattr(fg.QWebEnginePage, "load", lambda page, url: loads.append(page))

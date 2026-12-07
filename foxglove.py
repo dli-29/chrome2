@@ -72,9 +72,9 @@ from urllib.parse import quote, quote_plus, unquote
 try:
     from PyQt6 import sip
     from PyQt6.QtCore import (
-        QT_VERSION_STR, QBuffer, QByteArray, QCoreApplication, QDataStream, QDateTime, QEasingCurve, QEvent, QIODevice,
+        QBuffer, QByteArray, QCoreApplication, QDataStream, QDateTime, QEasingCurve, QEvent, QIODevice,
         QItemSelectionModel, QLocale, QLockFile, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize,
-        QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal,
+        QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal, qVersion,
     )
     from PyQt6.QtGui import (
         QAction, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QIntValidator,
@@ -109,7 +109,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.10.3"
+APP_VERSION = "1.10.4"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -2930,7 +2930,7 @@ class SiteDataCleaner(QObject):
         self._workers = min(self.PARALLEL, len(self.queue))
         for _ in range(self._workers):
             page = QWebEnginePage(self.profile, self)
-            page.proxyAuthenticationRequired.connect(WebPage.proxy_answer())
+            page.proxyAuthenticationRequired.connect(WebPage.proxy_answer)
             page.settings().setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, False)
             page.loadFinished.connect(lambda ok, p=page: p._on_load(ok))
             self._next(page)
@@ -7101,7 +7101,7 @@ class SettingsPage(NewTabPage):
     def render(self) -> str:
         values = {"NONCE": secrets.token_urlsafe(16), "LOGO": LOGO_SVG, "APP": html.escape(APP_NAME),
                   "VERSION": html.escape(APP_VERSION),
-                  "ENGINE": html.escape(f"Qt {QT_VERSION_STR} · Chromium {qWebEngineChromiumVersion()} · "
+                  "ENGINE": html.escape(f"Qt {qVersion()} · Chromium {qWebEngineChromiumVersion()} · "
                                         f"Python {sys.version.split()[0]}"),
                   "STATE": json.dumps(dict(self.state(), token=self.token)).replace("<", "\\u003c")}
         return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], SETTINGS_HTML)
@@ -8067,7 +8067,6 @@ class WebPage(QWebEnginePage):
         super().__init__(profile, parent)
         self.certificateError.connect(self._on_certificate_error)
         self.authenticationRequired.connect(self._on_authentication)
-        self._answer_proxy = self.proxy_answer()
         self.proxyAuthenticationRequired.connect(lambda url, auth, host: self._on_authentication(url, auth, proxy=host))
 
     def javaScriptConsoleMessage(self, level, message, line, source) -> None:  # keep the terminal quiet
@@ -8144,24 +8143,20 @@ class WebPage(QWebEnginePage):
     proxy_login: tuple[str, str] | None = None
 
     @classmethod
-    def proxy_answer(cls):
-        """A slot for one page's proxyAuthenticationRequired: the VPN's saved login answers the proxy by itself, once
-        per address. The proxy asks every request that starts before the first answer is cached, and a second ask for
-        one address from one page means a refusal. Every page that loads from the web needs one, the hidden ones too."""
-        answered: dict[str, float] = {}
-
-        def answer(url: QUrl, authenticator: QAuthenticator, _host: str = "") -> bool:
-            now = time.monotonic()
-            if not cls.proxy_login or now - answered.get(url.toString(), -math.inf) <= 5:
-                return False
-            answered[url.toString()] = now
-            authenticator.setUser(cls.proxy_login[0])
-            authenticator.setPassword(cls.proxy_login[1])
-            return True
-        return answer
+    def proxy_answer(cls, _url: QUrl, authenticator: QAuthenticator, _host: str = "") -> bool:
+        """A slot for a page's proxyAuthenticationRequired: the VPN's saved login answers the proxy every time it
+        asks, as Qt itself does with an application proxy. Chromium ends a login that the proxy keeps refusing
+        (ERR_TOO_MANY_RETRIES). A limit of our own (one answer for each address) made login dialogs and failed
+        requests out of one stray refusal of a valid login. Every page that loads from the web needs one, the hidden
+        ones too."""
+        if not cls.proxy_login:
+            return False
+        authenticator.setUser(cls.proxy_login[0])
+        authenticator.setPassword(cls.proxy_login[1])
+        return True
 
     def _on_authentication(self, url: QUrl, authenticator: QAuthenticator, proxy: str = "") -> None:
-        if proxy and self._answer_proxy(url, authenticator):
+        if proxy and self.proxy_answer(url, authenticator):
             return
         dialog = QDialog(self._dialog_parent())
         dialog.setWindowTitle("Authentication Required")
@@ -11227,6 +11222,7 @@ VPN_PRESETS = {
              "url": "https://one.one.one.one/"},
 }
 PROXY_ERROR_CODES = {-111, -115, -120, -121, -127, -130}  # proxy/tunnel/SOCKS connection failures
+PROXY_REFUSAL_CODES = {-111, -375}  # an HTTP proxy answered and refused: the tunnel, or the login again and again
 
 
 @dataclass
@@ -11541,12 +11537,13 @@ class VpnPanel(Panel):
         self._show_result("Checking…")
         if self.check_page is None:
             self.check_page = QWebEnginePage(self.win.profile, self)
-            self.check_page.proxyAuthenticationRequired.connect(WebPage.proxy_answer())
+            self.check_page.proxyAuthenticationRequired.connect(WebPage.proxy_answer)
             self.check_page.loadingChanged.connect(self._on_check_loaded)
+            self.check_timer = QTimer(self, singleShot=True, interval=30000, timeout=self._check_timeout)
         self._check_step = "trace"
         self._check_info: dict = {}
         self.check_page.load(QUrl("https://www.cloudflare.com/cdn-cgi/trace"))
-        QTimer.singleShot(30000, self._check_timeout)
+        self.check_timer.start()
 
     def _check_timeout(self) -> None:
         if not sip.isdeleted(self) and not self.check_button.isEnabled():
@@ -11561,7 +11558,9 @@ class VpnPanel(Panel):
             return  # timed out already
         if status != QWebEngineLoadingInfo.LoadStatus.LoadSucceededStatus:
             self.check_button.setEnabled(True)
-            failure = ("Couldn't reach the internet through this connection: "
+            http = info.errorDomain() == QWebEngineLoadingInfo.ErrorDomain.HttpStatusCodeDomain
+            failure = (f"The check site answered with an error (HTTP {info.errorCode()}). Try again in a minute."
+                       if http else "Couldn't reach the internet through this connection: "
                        f"{info.errorString() or 'no answer'} (error {info.errorCode()}).")
             self._show_result(failure, error=True)
             vpn = self.win.vpn
@@ -16692,6 +16691,7 @@ class BrowserWindow(QMainWindow):
         self._force_close = False
         self._unasked = False
         self._leaving_fullscreen = False
+        self._fullscreen_geometry: QByteArray | None = None
         self._fullscreen_tab: Tab | None = None
         self._panel_before_fullscreen = False  # (Claude's panel was open when a page went full screen)
         self._active_tab: Tab | None = None   # the tab _activate() last showed (tab moves don't change it)
@@ -17728,10 +17728,11 @@ class BrowserWindow(QMainWindow):
                     and not tab.crashed)
         if restored:
             self._load_succeeded(tab)
-        if status == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus and info.errorCode() in PROXY_ERROR_CODES:
-            if info.errorCode() == -111 and self.vpn is not None and self.vpn.kind == "http" and info.url().host():
+        if status == QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus:
+            if (info.errorCode() in PROXY_REFUSAL_CODES and self.vpn is not None and self.vpn.kind == "http"
+                    and info.url().host()):
                 self._explain_refusal(tab, info.url())
-            else:
+            elif info.errorCode() in PROXY_ERROR_CODES:
                 self._warn_vpn_unreachable(tab)
         if tab.back_after_error and status != QWebEngineLoadingInfo.LoadStatus.LoadStartedStatus and not restored:
             target, tab.back_after_error = tab.back_after_error, ""
@@ -18019,9 +18020,10 @@ class BrowserWindow(QMainWindow):
     def _watch_toolbar(self) -> None:
         if self._fullscreen_tab is not None:
             return
-        y = self.mapFromGlobal(QCursor.pos()).y()
+        pointer = self.mapFromGlobal(QCursor.pos())
+        y = pointer.y()
         if self.nav_bar.isHidden():
-            if y <= 1:
+            if y <= 1 and 0 <= pointer.x() < self.width() or self.url_bar.hasFocus():
                 self._show_toolbar(True)
         elif (y > self.content.mapTo(self, QPoint(0, 0)).y() + 8 and not self.url_bar.hasFocus()
               and QApplication.activePopupWidget() is None):
@@ -18203,6 +18205,8 @@ class BrowserWindow(QMainWindow):
         tab = self.current_tab()
         if tab is None or not display_url(tab.url()):
             return
+        if self._fullscreen_tab is None and self.nav_bar.isHidden():
+            self._show_toolbar(True)
         if not self.nav_bar.isVisible():
             return
         panel = BookmarkPanel(self, tab.url().toString(), tab.title())
@@ -19202,7 +19206,7 @@ class BrowserWindow(QMainWindow):
     def show_about(self) -> None:
         QMessageBox.about(self, f"About {APP_NAME}",
                           f"<h3>{APP_NAME} {APP_VERSION}</h3><p>A Chrome-style browser written in Python.</p>"
-                          f"<p>Qt {QT_VERSION_STR} · Chromium {qWebEngineChromiumVersion()}<br>"
+                          f"<p>Qt {qVersion()} · Chromium {qWebEngineChromiumVersion()}<br>"
                           f"Python {sys.version.split()[0]}</p>")
 
     def show_shortcuts(self) -> None:
@@ -19266,7 +19270,7 @@ class BrowserWindow(QMainWindow):
             "tabs": [tab.session_entry() for tab in self.tabs()],
             "splits": [[a, b, round(self.tab_at(a).split.ratio, 4)] for a, b in self.tab_bar.split_pairs()],
             "closed_tabs": self.closed_tabs[-MAX_CLOSED_TABS:],
-            "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
+            "geometry": bytes((self._fullscreen_geometry or self.saveGeometry()).toBase64()).decode("ascii"),
             "fullscreen": self._reopen_fullscreen,
         }
 
@@ -19339,8 +19343,10 @@ class BrowserWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         """A window in full screen leaves it first and closes when macOS has put it back on the desktop: a process
-        that ended or restarted inside a full-screen Space left a dead black Space in Mission Control. A second
-        request to close during that wait (Cmd+Q twice) waits with the first."""
+        that ended or restarted inside a full-screen Space left a dead black Space in Mission Control. A pop-up window
+        in full screen counts too. A second request to close during that wait (Cmd+Q twice) waits with the first.
+        The session gets the geometry from before the window left full screen: the platform reports the old size
+        only later, and the next window would be as big as the screen."""
         if self._closing:
             event.accept()
             return
@@ -19356,12 +19362,15 @@ class BrowserWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-        if self.isFullScreen() and not self._force_close:
+        full = [w for w in (self, *self.popups) if w.isFullScreen()]
+        if full and not self._force_close:
             self._unasked = True
             if self._fullscreen_tab is not None:
                 self._leave_html_fullscreen()
             self._reopen_fullscreen = self.isFullScreen()
-            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowFullScreen)
+            self._fullscreen_geometry = self.saveGeometry() if self._reopen_fullscreen else None
+            for window in full:
+                window.setWindowState(window.windowState() & ~Qt.WindowState.WindowFullScreen)
             self._leaving_fullscreen = True
             QTimer.singleShot(FULLSCREEN_EXIT_MS, self._close_out_of_fullscreen)
             event.ignore()

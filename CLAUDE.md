@@ -29,10 +29,13 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - VPN direct list (`vpn.bypass` in settings, sites that skip the proxy): Qt's application proxy has no exceptions, so
   with a list `main()` passes `--proxy-server`/`--proxy-bypass-list`. Qt WebEngine follows those only in
   system-configuration mode, which forgets the application proxy: every page then answers the proxy login itself
-  (`WebPage.proxy_answer()`; connect one on any new plain `QWebEnginePage` that loads from the web) and the extensions'
-  downloader gets the proxy and the exceptions from `DirectList`. Without a list nothing changes.
+  (`WebPage.proxy_answer`; connect it on any new plain `QWebEnginePage` that loads from the web) and the extensions'
+  downloader gets the proxy and the exceptions from `DirectList`. Without a list nothing changes. The saved login
+  answers every time the proxy asks, as Qt does with an application proxy: a limit of our own (one answer for each
+  address) made login dialogs and failed requests out of one stray refusal of a valid login.
 - A proxy that refuses: Chromium reports every refusal of an HTTP proxy as ERR_TUNNEL_CONNECTION_FAILED (-111) and
-  hides the status. `proxy_reply()` asks the proxy itself for the page's host and port (off the GUI thread,
+  hides the status; a login that the proxy keeps refusing ends as ERR_TOO_MANY_RETRIES (-375) (`PROXY_REFUSAL_CODES`).
+  `proxy_reply()` asks the proxy itself for the page's host and port (off the GUI thread,
   `ask_proxy`, one question per site) and gets the status and the provider's reason. Only a 403 (the proxy blocks
   that site) gives the "Connect Directly" offer; 402/407/429 are about the proxy account and give a warning, once
   per cause in a window (`_vpn_warned`); a 502 and an answer that comes too late give no bar; the failed Check
@@ -44,7 +47,8 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - Full screen: a window in full screen leaves it before it closes (`closeEvent`, `FULLSCREEN_EXIT_MS`; the session's
   `fullscreen` key opens the next window in it again). A process that ended or restarted (`os.execv`) inside a macOS
   full-screen Space left a dead black Space in Mission Control. The fix is not yet confirmed on a real Mac.
-  A second request to close during that wait is ignored (`_leaving_fullscreen`).
+  A second request to close during that wait is ignored (`_leaving_fullscreen`), a pop-up window in full screen
+  is waited for too, and the session takes the geometry from before the window left full screen.
   Ctrl+C and a closed terminal use `close_unasked()` (no download question, but full screen is left first);
   `close_now()` is only for the end of `main()`, when no event loop runs.
   `fullscreen_toolbar` (View > Always Show Toolbar in Full Screen) off: `_sync_toolbar` hides the chrome in full

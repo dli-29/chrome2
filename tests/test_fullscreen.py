@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 
 from PyQt6 import sip
-from PyQt6.QtCore import QPoint
+from PyQt6.QtCore import QPoint, QRect, QUrl
+from PyQt6.QtWidgets import QApplication
 
 from helpers import wait_until
 
@@ -28,14 +29,18 @@ def test_the_toolbar_hides_in_full_screen_when_the_view_menu_says_so(window, fg,
     window.act_toolbar.trigger()
     assert window.settings.get("fullscreen_toolbar") is False and all(hidden())
 
-    pointer = [QPoint(300, 0)]
+    pointer = [QPoint(window.width() + 300, 0)]
     monkeypatch.setattr(fg.QCursor, "pos", staticmethod(lambda: window.mapToGlobal(pointer[0])))
     window._watch_toolbar()
-    assert not any(hidden())
-    pointer[0] = QPoint(300, window.content.y() + 4)
+    assert all(hidden())  # (the top edge of another display)
+    pointer[0] = QPoint(300, 0)
     window._watch_toolbar()
     assert not any(hidden())
-    pointer[0] = QPoint(300, window.content.y() + 200)
+    top = window.content.mapTo(window, QPoint(0, 0)).y()
+    pointer[0] = QPoint(300, top + 4)
+    window._watch_toolbar()
+    assert top > 40 and not any(hidden())
+    pointer[0] = QPoint(300, top + 9)
     window._watch_toolbar()
     assert all(hidden())
 
@@ -96,3 +101,74 @@ def test_a_window_in_full_screen_leaves_it_before_it_closes_and_comes_back_in_it
     assert last.isFullScreen()
     last.close_now()
     assert last._closing
+
+
+def test_the_hidden_toolbar_comes_back_when_a_new_tab_page_tab_takes_the_keyboard(window, fg, monkeypatch, server):
+    """Switching by keyboard to a tab that shows the New Tab page puts the keyboard in the address bar: with the
+    toolbar hidden in full screen, what you typed went into a field you could not see."""
+    monkeypatch.setattr(fg.QCursor, "pos", staticmethod(lambda: window.mapToGlobal(QPoint(300, 400))))
+    window.activateWindow()
+    wait_until(lambda: window.isActiveWindow(), 10, "the window to be active")
+    site = window.new_tab(QUrl(server.url("/")))
+    wait_until(lambda: not site.loading, 20, "the page to load")
+    site.view.setFocus()
+    window.act_toolbar.trigger()
+    window.toggle_fullscreen()
+    assert window.nav_bar.isHidden()
+    window.cycle_tab(1)
+    wait_until(lambda: window.url_bar.hasFocus(), 10, "the address bar to take the keyboard")
+    window._watch_toolbar()
+    assert not window.nav_bar.isHidden()
+    window.cycle_tab(1)
+    wait_until(lambda: not window.url_bar.hasFocus(), 10, "the page to take the keyboard")
+    window._watch_toolbar()
+    assert window.nav_bar.isHidden()
+
+
+def test_bookmarking_shows_the_hidden_toolbar(window, fg, server, monkeypatch):
+    """Cmd+D with the toolbar hidden in full screen did nothing at all (the guard for a page in full screen took the
+    hidden address bar for one): the toolbar comes back for the bookmark panel and stays while it is open."""
+    tab, url = window.current_tab(), server.page_url()
+    tab.load(QUrl(url))
+    wait_until(lambda: tab.url().toString() == url and not tab.loading, 20, "the page to load")
+    window.act_toolbar.trigger()
+    window.toggle_fullscreen()
+    assert window.isFullScreen() and window.nav_bar.isHidden()
+    monkeypatch.setattr(fg.QCursor, "pos", staticmethod(lambda: window.mapToGlobal(QPoint(300, 400))))
+
+    window.act_bookmark.trigger()
+    panel = QApplication.activePopupWidget()
+    assert isinstance(panel, fg.BookmarkPanel) and window.bookmarks.for_url(url)
+    window._watch_toolbar()
+    assert not window.nav_bar.isHidden()
+    panel.close()
+    wait_until(lambda: QApplication.activePopupWidget() is None, 10, "the panel to close")
+    window._watch_toolbar()
+    assert window.nav_bar.isHidden()
+
+
+def test_a_window_closed_in_full_screen_keeps_its_size_for_the_next_one(harness):
+    """The window leaves full screen before it closes and the platform reports the old size only later: the session
+    takes the geometry while the window is still in full screen, or the next one would be as big as the screen."""
+    first = harness.window()
+    first.setGeometry(100, 80, 560, 420)
+    first.toggle_fullscreen()
+    wait_until(lambda: first.geometry().width() > 560, 10, "the window to fill the screen")
+    first.close()
+    wait_until(lambda: sip.isdeleted(first) or first._closing, 10, "the window to close")
+    second = harness.window()
+    assert second.isFullScreen() and second.normalGeometry() == QRect(100, 80, 560, 420)
+    second.toggle_fullscreen()
+    wait_until(lambda: second.geometry() == QRect(100, 80, 560, 420), 10, "the window to get its old size back")
+
+
+def test_a_pop_up_window_in_full_screen_leaves_it_before_the_browser_closes(harness, fg):
+    """A sign-in pop-up put in full screen has a Space of its own: the browser waits for it as for its own window."""
+    window = harness.window()
+    popup = fg.PopupWindow(window, QRect())
+    window.popups.add(popup)
+    popup.showFullScreen()
+    assert popup.isFullScreen() and not window.isFullScreen()
+    assert not window.close() and not window._closing and not popup.isFullScreen()
+    wait_until(lambda: sip.isdeleted(window) or window._closing, 10, "the window to close")
+    assert json.loads(window.session_path.read_text())["fullscreen"] is False

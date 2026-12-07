@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import gc
+import itertools
 import json
 import os
 import socket
@@ -13,7 +14,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from PyQt6.QtCore import QUrl
+from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtNetwork import QAuthenticator, QNetworkAccessManager, QNetworkProxy, QNetworkProxyQuery
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QPushButton
@@ -141,14 +142,15 @@ def test_the_direct_list_takes_host_names_only_and_a_refused_site_can_join_it(wi
 def test_hidden_pages_and_extension_downloads_follow_the_direct_list_too(window, fg, monkeypatch):
     """With a direct list Qt forgets the application proxy and its login: every page that loads from the web answers
     the proxy itself (the VPN panel's check and the site-data cleaner use plain pages), and the extension downloader
-    gets the proxy with the same exceptions. A second ask for one address from one page is a refusal; two tabs that
-    load one address at the same time are not."""
+    gets the proxy with the same exceptions. The saved login answers every time the proxy asks, also a second time
+    for one address; with no saved login there is no answer."""
     monkeypatch.setattr(fg.WebPage, "proxy_login", ("me", "secret"))
-    page, other_page = fg.WebPage.proxy_answer(), fg.WebPage.proxy_answer()
-    first, again, other = QAuthenticator(), QAuthenticator(), QAuthenticator()
-    assert page(QUrl("http://a.test/x"), first) and (first.user(), first.password()) == ("me", "secret")
-    assert not page(QUrl("http://a.test/x"), again) and again.user() == ""
-    assert page(QUrl("http://a.test/y"), other) and other_page(QUrl("http://a.test/x"), QAuthenticator())
+    first, again = QAuthenticator(), QAuthenticator()
+    assert fg.WebPage.proxy_answer(QUrl("http://a.test/x"), first) and (first.user(), first.password()) == ("me", "secret")
+    assert fg.WebPage.proxy_answer(QUrl("http://a.test/x"), again) and again.user() == "me"
+    monkeypatch.setattr(fg.WebPage, "proxy_login", None)
+    assert not fg.WebPage.proxy_answer(QUrl("http://a.test/x"), QAuthenticator())
+    monkeypatch.setattr(fg.WebPage, "proxy_login", ("me", "secret"))
 
     loads = []
     monkeypatch.setattr(fg.QWebEnginePage, "load", lambda page, url: loads.append(page))
@@ -179,10 +181,13 @@ def test_sites_on_the_direct_list_skip_the_proxy_and_the_rest_still_log_in_to_it
     """The real main(). Qt's application proxy has no exceptions, so with a direct list the proxy goes to Chromium as
     --proxy-server/--proxy-bypass-list, which Qt WebEngine follows only in system-configuration mode; the proxy's
     username and password must still be sent without a prompt. A direct page (a Stripe checkout) starts many proxied
-    requests at once, and the proxy asks each of them for the login before the first answer is cached."""
+    requests at once, and the proxy asks each of them for the login before the first answer is cached. A proxy also
+    refuses a valid login now and then (the second one here): the page answers every time the proxy asks, as Qt does
+    with an application proxy. One answer per address made a login dialog and a failed request out of it."""
     seen: list[str] = []
     login = "Basic " + base64.b64encode(b"me:secret").decode()
     together = threading.Barrier(6)
+    valid = itertools.count(1)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args) -> None:
@@ -191,16 +196,18 @@ def test_sites_on_the_direct_list_skip_the_proxy_and_the_rest_still_log_in_to_it
         def do_GET(self) -> None:
             seen.append(self.path)
             proxied = self.path.startswith("http://")
-            refused = proxied and self.headers.get("Proxy-Authorization") != login
+            unknown = proxied and self.headers.get("Proxy-Authorization") != login
+            refused = unknown or proxied and next(valid) == 2
             body = b"via proxy" if proxied else (
                 b"<!doctype html><title>wait</title><body>direct<script>Promise.all([1, 2, 3, 4, 5, 6].map(n => "
                 b"fetch('http://p' + n + '.test/x').then(r => r.text(), e => 'failed'))).then(all => {"
                 b" document.body.append(' + ' + all.join(' + ')); document.title = 'done'; })</script>")
-            if refused:
+            if unknown:
                 try:
                     together.wait(5)
                 except threading.BrokenBarrierError:
                     pass
+            if refused:
                 body = b""
             self.send_response(407 if refused else 200)
             if refused:
@@ -289,7 +296,8 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
     answer, the question names the page's port (a proxy can block all ports but 443), and a 200 after a failure
     that was not a refusal only says that the proxy accepts the login. An answer that comes too late is not a proxy
     that is gone, an earlier warning does not hide the next cause, and with no saved login (it was typed into the
-    browser's own dialog) the proxy's 407 says nothing: the site keeps its offer."""
+    browser's own dialog) the proxy's 407 says nothing: the site keeps its offer. A login that the proxy refuses
+    ends as ERR_TOO_MANY_RETRIES (-375) in the browser, and gets the proxy's reason too."""
     proxy = FakeProxy()
     port = proxy.server_address[1]
     vpn = fg.VpnEndpoint("custom", "http", "127.0.0.1", port, "me", "secret")
@@ -354,11 +362,58 @@ def test_a_proxy_that_refuses_every_site_says_why_and_no_site_leaves_the_vpn(win
         panel._show_proxy_reply("failed", failed, 200, "200 Connection established")
         assert panel.result.text().endswith(note)
 
+    window.vpn = fg.VpnEndpoint("custom", "http", "127.0.0.1", port, "me", "wrong")
+    refused("https://again.test/", code=-375)
+    assert len(bars()) == 6 and "407 Proxy Authentication Required" in bars()[5]
+
     window.vpn = fg.VpnEndpoint("custom", "http", "127.0.0.1", port)
     window._vpn_warned.clear()
     refused("https://typed.test/")
-    assert len(bars()) == 6 and "Your proxy refused typed.test" in bars()[5] and window._vpn_warned == set()
+    assert len(bars()) == 7 and "Your proxy refused typed.test" in bars()[6] and window._vpn_warned == set()
     panel._show_result("failed", error=True)
     panel._show_proxy_reply("failed", True, 407, "407 Proxy Authentication Required")
     assert panel.result.text() == "failed"
     proxy.shutdown()
+
+
+def test_a_second_check_gets_its_own_thirty_seconds(window, fg, monkeypatch):
+    """Each check used to start its own 30 s timer, so the timer of a check that had ended long ago stopped the
+    next one with "No answer" a few seconds after the click. One timer, restarted by every check."""
+    monkeypatch.setattr(fg.QWebEnginePage, "load", lambda page, url: None)
+    window.show()
+    window.vpn_button.click()
+    panel = window.findChild(fg.VpnPanel)
+    panel._check()
+    first = panel.check_timer
+    panel.check_button.setEnabled(True)
+    spin(0.3)
+    panel._check()
+    assert panel.check_timer is first and first.isSingleShot() and first.remainingTime() > 29500
+    assert len(panel.findChildren(QTimer, options=Qt.FindChildOption.FindDirectChildrenOnly)) == 1
+    panel.close()
+
+
+def test_a_check_site_that_answers_with_an_error_status_says_so(window, fg):
+    """For an HTTP status Qt's error text is Chromium's error-page template ("<strong>$1</strong> is currently unable
+    to handle this request."), and the plain-text result showed the markup and the placeholder as they are."""
+    class Busy(BaseHTTPRequestHandler):
+        def log_message(self, *args) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Busy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        window.show()
+        window.vpn_button.click()
+        panel = window.findChild(fg.VpnPanel)
+        panel._check()
+        panel.check_page.load(QUrl(f"http://127.0.0.1:{server.server_address[1]}/"))
+        wait_until(lambda: panel.check_button.isEnabled(), 20, "the check to end")
+    finally:
+        server.shutdown()
+    assert "HTTP 503" in panel.result.text() and "$1" not in panel.result.text(), panel.result.text()

@@ -72,14 +72,14 @@ from urllib.parse import quote, quote_plus, unquote
 try:
     from PyQt6 import sip
     from PyQt6.QtCore import (
-        QBuffer, QByteArray, QCoreApplication, QDataStream, QDateTime, QEasingCurve, QEvent, QIODevice,
-        QItemSelectionModel, QLocale, QLockFile, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize,
-        QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal, qVersion,
+        QBuffer, QByteArray, QCoreApplication, QDataStream, QDateTime, QEasingCurve, QEvent, QFileInfo, QIODevice,
+        QItemSelectionModel, QLocale, QLockFile, QMimeData, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF,
+        QSize, QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal, qVersion,
     )
     from PyQt6.QtGui import (
-        QAction, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QIntValidator,
-        QKeySequence, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRadialGradient,
-        QStandardItem, QStandardItemModel,
+        QAction, QColor, QCursor, QDesktopServices, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImage,
+        QIntValidator, QKeySequence, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPalette, QPen, QPixmap,
+        QRadialGradient, QStandardItem, QStandardItemModel,
     )
     from PyQt6.QtNetwork import (
         QAuthenticator, QNetworkAccessManager, QNetworkCookie, QNetworkProxy, QNetworkProxyFactory, QNetworkReply,
@@ -88,8 +88,8 @@ try:
     from PyQt6.QtPrintSupport import QPrintDialog, QPrinter
     from PyQt6.QtWidgets import (
         QAbstractButton, QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
-        QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
-        QMenu, QMenuBar, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter,
+        QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+        QMainWindow, QMenu, QMenuBar, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter,
         QGraphicsOpacityEffect, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionTab, QTabBar,
         QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
     )
@@ -109,7 +109,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.10.4"
+APP_VERSION = "1.11"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -122,6 +122,7 @@ TAB_MIN_WIDTH, TAB_MAX_WIDTH, TAB_HEIGHT = 80, 240, 40
 TAB_CLOSE_AREA = 32           # room for the close button on the right of each tab
 PINNED_TAB_WIDTH = 44         # a pinned tab: just its icon, like Chrome
 MAX_CLOSED_TABS = 25
+RECENT_DOWNLOADS = 8
 TAB_DISCARD_AFTER = 60 * 60   # Memory Saver: a background tab unused this long gives back its memory (s)...
 TAB_LIVE_LIMIT = 8            # ...once more background tabs than this are loaded (the least recently used first)
 ZOOM_LEVELS = (0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.2, 1.33, 1.5, 1.7, 2.0, 2.4, 3.0, 4.0, 5.0)
@@ -2174,6 +2175,7 @@ class Settings(QObject):
         "fullscreen_toolbar": True,
         "download_dir": "",
         "ask_download_location": False,
+        "recent_downloads": [],
         "website_appearance": "dark",
         "force_dark_pages": False,
         "offer_to_save_passwords": True,   # Autofill and passwords (Chrome's three switches)
@@ -9162,14 +9164,15 @@ class Panel(QFrame):
         painter.end()
         super().paintEvent(event)
 
-    def popup_at(self, anchor: QWidget) -> None:
+    def popup_at(self, anchor: QWidget, focus: bool = True) -> None:
         self._anchor = anchor
         self.adjustSize()
         self.reposition()
         self.show()
         if self.pinned:
             self.raise_()
-            self.setFocus()
+            if focus:
+                self.setFocus()
         else:
             self.activateWindow()
         self._glide(True)
@@ -9939,15 +9942,22 @@ class DownloadItem(QObject):
     changed = pyqtSignal()
     D = QWebEngineDownloadRequest.DownloadState
 
-    def __init__(self, request: QWebEngineDownloadRequest):
+    def __init__(self, request: QWebEngineDownloadRequest | None = None, path: Path | None = None):
+        """A download that runs, or with no request the finished file *path* of an earlier session."""
         super().__init__()
         self.request = request
-        self.path = Path(request.downloadDirectory()) / request.downloadFileName()
+        self.path = path or Path(request.downloadDirectory()) / request.downloadFileName()
         self.received = 0
         self.total = -1
-        self.state = request.state()
+        self.state = self.D.DownloadCompleted if request is None else request.state()
         self.started = time.monotonic()
         self.error = ""
+        if request is None:
+            try:
+                self.received = self.total = self.path.stat().st_size
+            except OSError:
+                pass
+            return
         request.receivedBytesChanged.connect(self._refresh)
         request.totalBytesChanged.connect(self._refresh)
         request.stateChanged.connect(self._refresh)
@@ -9998,24 +10008,37 @@ class DownloadItem(QObject):
             pass
 
 
+def file_icon(path: Path) -> QIcon:
+    """The system's icon for a file that is there (Finder's on a Mac), otherwise the plain file icon."""
+    found = QFileIconProvider().icon(QFileInfo(str(path))) if path.is_file() else QIcon()
+    return icon("file", P.TEXT_2) if found.isNull() else found
+
+
 class DownloadRow(QFrame):
+    """One download in the panel. A click opens the finished file, and a drag takes it out of the browser as a file:
+    onto a page that takes uploads, into a folder, into another app."""
+
     def __init__(self, item: DownloadItem, win: "BrowserWindow"):
         super().__init__()
         self.item = item
         self.win = win
+        self._pressed: QPoint | None = None
+        self._done: bool | None = None
         self.setObjectName("DownloadRow")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 6, 6, 6)
         layout.setSpacing(10)
-        picture = QLabel()
-        picture.setPixmap(icon("file", P.TEXT_2).pixmap(QSize(22, 22)))
-        layout.addWidget(picture)
+        self.picture = QLabel()
+        layout.addWidget(self.picture)
         text = QVBoxLayout()
         text.setSpacing(3)
         self.name = tone_label(elide(item.path.name, 46), "heading")
         self.status = tone_label("", "dim")
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
+        keep = self.bar.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)
+        self.bar.setSizePolicy(keep)
         text.addWidget(self.name)
         text.addWidget(self.bar)
         text.addWidget(self.status)
@@ -10029,6 +10052,11 @@ class DownloadRow(QFrame):
 
     def refresh(self) -> None:
         item = self.item
+        done = item.state == DownloadItem.D.DownloadCompleted
+        if done != self._done:
+            self._done = done
+            self.picture.setPixmap((file_icon(item.path) if done else icon("file", P.TEXT_2)).pixmap(QSize(22, 22)))
+            self.setToolTip("Click to open. Drag it onto a page or into a folder." if done else "")
         self.status.setText(item.status_text())
         self.bar.setVisible(item.active)
         self.bar.setValue(int(item.fraction() * 1000))
@@ -10054,41 +10082,94 @@ class DownloadRow(QFrame):
             except RuntimeError:
                 pass
 
+    def mousePressEvent(self, event) -> None:
+        self._pressed = event.position().toPoint() if event.button() == Qt.MouseButton.LeftButton else None
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if (self._pressed is not None and self.item.state == DownloadItem.D.DownloadCompleted
+                and (event.position().toPoint() - self._pressed).manhattanLength() >= QApplication.startDragDistance()
+                and self.item.path.is_file()):
+            self._pressed = None
+            self._drag_out()
+            return
+        super().mouseMoveEvent(event)
+
+    def _drag_out(self) -> None:
+        """The panel goes out of the way while the file is dragged, so every part of the page can take it. It comes
+        back when the file was dropped nowhere."""
+        panel = self.parentWidget()
+        drag = QDrag(self.window())
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(str(self.item.path))])
+        drag.setMimeData(data)
+        drag.setPixmap(file_icon(self.item.path).pixmap(QSize(32, 32)))
+        panel.hide()
+        dropped = drag.exec(Qt.DropAction.CopyAction) != Qt.DropAction.IgnoreAction
+        if not sip.isdeleted(panel):
+            panel.close() if dropped else panel.show()
+
     def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.item.state == DownloadItem.D.DownloadCompleted:
+        if (event.button() == Qt.MouseButton.LeftButton and self._pressed is not None
+                and self.item.state == DownloadItem.D.DownloadCompleted):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.item.path)))
-            panel = self.window()
-            if isinstance(panel, Panel):
-                panel.close()
+            self.parentWidget().close()
+        self._pressed = None
         super().mouseReleaseEvent(event)
 
 
 class DownloadsPanel(Panel):
+    """Chrome's downloads bubble under the toolbar button: the latest downloads, those of earlier sessions too. It
+    stays open, while a download runs and after it, until a click somewhere else."""
+
     def __init__(self, win: "BrowserWindow"):
-        super().__init__(win)
+        super().__init__(win, pinned=True)
+        self.win = win
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 10, 8, 8)
         layout.setSpacing(4)
         layout.addWidget(tone_label("  Downloads", "title"))
-        items = list(reversed(win.downloads))[:12]
-        if not items:
-            empty = tone_label("No downloads for this session.", "dim")
-            empty.setContentsMargins(8, 12, 8, 12)
-            layout.addWidget(empty)
-        for item in items:
-            layout.addWidget(DownloadRow(item, win))
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(4)
+        layout.addLayout(self.rows)
         footer = QHBoxLayout()
         open_folder = make_button("Show Downloads Folder")
         open_folder.clicked.connect(lambda *_: (QDesktopServices.openUrl(QUrl.fromLocalFile(str(win.settings.downloads_dir()))), self.close()))
-        clear = make_button("Clear List")
-        clear.setEnabled(any(not i.active for i in win.downloads))
-        clear.clicked.connect(lambda *_: (win.clear_finished_downloads(), self.close()))
+        self.clear = make_button("Clear List")
+        self.clear.clicked.connect(lambda *_: win.clear_finished_downloads())
         footer.addWidget(open_folder)
         footer.addStretch(1)
-        footer.addWidget(clear)
+        footer.addWidget(self.clear)
         layout.addSpacing(4)
         layout.addLayout(footer)
         self.setFixedWidth(420)
+        self.fill()
+        QApplication.instance().installEventFilter(self)
+
+    def fill(self) -> None:
+        """The rows, made again: a download that starts while the panel is open comes in at the top. Each row is
+        shown here: a widget that a layout shows later does not count in the panel's new height."""
+        while (old := self.rows.takeAt(0)) is not None:
+            old.widget().hide()
+            old.widget().deleteLater()
+        empty = tone_label("No downloads yet.", "dim")
+        empty.setContentsMargins(8, 12, 8, 12)
+        items = list(reversed(self.win.downloads))[:RECENT_DOWNLOADS]
+        for widget in [DownloadRow(item, self.win) for item in items] or [empty]:
+            self.rows.addWidget(widget)
+            widget.show()
+        self.clear.setEnabled(any(not i.active for i in self.win.downloads))
+        self.adjustSize()
+        self.reposition()
+
+    def eventFilter(self, watched, event) -> bool:
+        """A press anywhere but on the panel and its button closes it. By position: a press that no widget of the
+        panel takes goes on to the window, and is still a press on the panel."""
+        if event.type() == QEvent.Type.MouseButtonPress and not self.leaving:
+            at, button = event.globalPosition().toPoint(), self.win.download_button
+            if not (self.rect().contains(self.mapFromGlobal(at)) or button.rect().contains(button.mapFromGlobal(at))):
+                self.close()
+        return super().eventFilter(watched, event)
 
 
 class DownloadButton(QToolButton):
@@ -16684,7 +16765,8 @@ class BrowserWindow(QMainWindow):
         self.extensions = extensions
         self.session_path = session_path
         self.closed_tabs: list[dict] = []
-        self.downloads: list[DownloadItem] = []
+        self.downloads: list[DownloadItem] = [DownloadItem(path=Path(p)) for p in settings.get("recent_downloads")
+                                              if isinstance(p, str) and os.path.isfile(p)]
         self.popups: set[PopupWindow] = set()
         self.certificate_exceptions: set[str] = set()
         self._closing = False
@@ -16837,8 +16919,7 @@ class BrowserWindow(QMainWindow):
         layout.addWidget(self.vpn_button)
         self._update_vpn_button()
         self.download_button = DownloadButton()
-        self.download_button.clicked.connect(lambda *_: self.show_downloads())
-        self.download_button.hide()
+        self.download_button.clicked.connect(lambda *_: self.show_downloads(toggle=True))
         layout.addWidget(self.download_button)
         self.extension_buttons = QHBoxLayout()
         self.extension_buttons.setSpacing(2)
@@ -16920,7 +17001,7 @@ class BrowserWindow(QMainWindow):
         self.act_history = a("Show All History", self.show_history, ["Ctrl+Shift+H"] + ([] if mac else ["Ctrl+H"]))
         self.act_clear_data = a("Clear Recent History…", lambda: run_dialog(ClearDataDialog(self)),
                                 ["Ctrl+Shift+Backspace"] if mac else ["Ctrl+Shift+Del"])
-        self.act_downloads = a("Downloads", self.show_downloads, ["Ctrl+Shift+Y"])
+        self.act_downloads = a("Downloads", lambda: self.show_downloads(toggle=True), ["Ctrl+Shift+Y"])
         self.act_extensions = a("Extensions and Themes", self.show_extensions, ["Ctrl+Shift+A"])
         self.act_vpn = a("VPN / Proxy…", self.show_vpn_panel)
         self.act_passwords = a("Password Manager", lambda: self.show_autofill_settings("passwords"))
@@ -18026,7 +18107,7 @@ class BrowserWindow(QMainWindow):
             if y <= 1 and 0 <= pointer.x() < self.width() or self.url_bar.hasFocus():
                 self._show_toolbar(True)
         elif (y > self.content.mapTo(self, QPoint(0, 0)).y() + 8 and not self.url_bar.hasFocus()
-              and QApplication.activePopupWidget() is None):
+              and QApplication.activePopupWidget() is None and self._downloads_panel() is None):
             self._show_toolbar(False)
 
     # ── navigation ──────────────────────────────────────────────────────────────────────
@@ -18633,12 +18714,11 @@ class BrowserWindow(QMainWindow):
         item = DownloadItem(request)
         item.changed.connect(self._update_download_button)
         self.downloads.append(item)
-        self.download_button.show()
         self._update_download_button()
-        if len(self.downloads) == 1 or not any(i.active for i in self.downloads[:-1]):
-            QTimer.singleShot(150, self.show_downloads)
+        QTimer.singleShot(150, self.show_downloads)
 
     def _update_download_button(self) -> None:
+        """The button's progress, and the finished files that the next session shows again."""
         active = [i for i in self.downloads if i.active]
         if active:
             total = sum(i.total for i in active if i.total > 0)
@@ -18646,21 +18726,35 @@ class BrowserWindow(QMainWindow):
             self.download_button.progress = received / total if total > 0 else 0.0
         else:
             if self.download_button.progress >= 0:
-                self.download_button.attention = True
+                self.download_button.attention = self._downloads_panel() is None
             self.download_button.progress = -1.0
         self.download_button.update()
+        done = [str(i.path) for i in self.downloads if i.state == DownloadItem.D.DownloadCompleted]
+        self.settings.set("recent_downloads", done[-RECENT_DOWNLOADS:])
 
-    def show_downloads(self) -> None:
+    def _downloads_panel(self) -> "DownloadsPanel | None":
+        return next((p for p in self.findChildren(DownloadsPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+                     if not p.leaving), None)
+
+    def show_downloads(self, toggle: bool = False) -> None:
+        """*toggle*: the button and the menu item, which close an open panel. Without it a download has started: an
+        open panel takes the new row, and the keyboard stays where it is."""
         self.download_button.attention = False
-        self.download_button.show()
         self.download_button.update()
-        panel = DownloadsPanel(self)
-        panel.popup_at(self.download_button if self.download_button.isVisible() else self.menu_button)
+        panel = self._downloads_panel()
+        if panel is not None:
+            panel.close() if toggle else panel.fill()
+            return
+        if self._fullscreen_tab is None and self.nav_bar.isHidden():
+            self._show_toolbar(True)
+        DownloadsPanel(self).popup_at(self.download_button, focus=toggle)
 
     def clear_finished_downloads(self) -> None:
         self.downloads = [i for i in self.downloads if i.active]
-        if not self.downloads:
-            self.download_button.hide()
+        self._update_download_button()
+        panel = self._downloads_panel()
+        if panel is not None:
+            panel.fill()
 
     # ── context menus ───────────────────────────────────────────────────────────────────
     def show_page_context_menu(self, tab: Tab, global_pos: QPoint) -> None:
@@ -18953,6 +19047,7 @@ class BrowserWindow(QMainWindow):
         """Clear history everywhere it lives: the database, closed tabs, back/forward lists and site icons."""
         self.history.clear()
         self.profile.clearAllVisitedLinks()
+        self.clear_finished_downloads()
         self.closed_tabs.clear()
         self.favicons.clear()
         self.settings.set("ntp_hidden", [])  # (the most visited sites removed from the New Tab page: visited addresses too)

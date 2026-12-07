@@ -1,7 +1,18 @@
 """The VPN / Proxy panel stays open when focus moves away and the shield button toggles it."""
 from __future__ import annotations
 
+import base64
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from PyQt6.QtCore import QUrl
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QPushButton
 
 from helpers import spin
 
@@ -71,3 +82,98 @@ def test_a_check_that_ends_after_the_panel_closed_changes_nothing(window, fg):
     assert panel.leaving
     panel._after_probe(cfg, True)
     assert window.settings.get("vpn") == before and not window.restart_request.get("requested")
+
+
+def test_the_direct_list_takes_host_names_only_and_a_refused_site_can_join_it(window, fg, monkeypatch):
+    cfg = fg.sanitize_vpn({"mode": "custom", "type": "http", "host": "p.example", "port": 8080,
+                           "bypass": ["Stripe.com", "a.b;*", "<-loopback>", "x.y --no-proxy-server", 5, "stripe.com", "nodot"]})
+    assert cfg["bypass"] == ["stripe.com"]
+    assert fg.sanitize_vpn({"bypass": "stripe.com"})["bypass"] == []
+    window.settings.set("vpn", cfg)
+    window.vpn = fg.vpn_endpoint(cfg, probe=False)
+    window.show()
+    window.vpn_button.click()
+    panel = window.findChild(fg.VpnPanel)
+    assert panel.bypass.text() == "stripe.com" and panel._config() == cfg
+    panel.bypass.setText("https://Buy.Stripe.com/pay, link.com  bad_host")
+    assert panel._config()["bypass"] == ["buy.stripe.com", "link.com"]
+    panel.close()
+
+    restarts = []
+    monkeypatch.setattr(window, "restart_browser", lambda: restarts.append(1))
+    tab = window.current_tab()
+
+    class Failed:
+        def __init__(self, code: int):
+            self.code = code
+
+        def status(self):
+            return fg.QWebEngineLoadingInfo.LoadStatus.LoadFailedStatus
+
+        def errorCode(self) -> int:
+            return self.code
+
+        def url(self) -> QUrl:
+            return QUrl("https://checkout.paypal.com/pay")
+
+    def bars() -> list[str]:
+        return [b.text.text() for b in tab.findChildren(fg.InfoBar)]
+
+    window._on_loading_changed(tab, Failed(-130))
+    assert len(bars()) == 1 and "Can't connect through the VPN" in bars()[0]
+    window._on_loading_changed(tab, Failed(-111))
+    window._on_loading_changed(tab, Failed(-111))
+    assert len(bars()) == 2 and "Your proxy refused paypal.com" in bars()[1]
+    next(b for b in tab.findChildren(QPushButton) if b.text() == "Connect Directly").click()
+    assert window.settings.get("vpn")["bypass"] == ["paypal.com", "stripe.com"] and restarts == [1]
+
+
+def test_sites_on_the_direct_list_skip_the_proxy_and_the_rest_still_log_in_to_it(tmp_path):
+    """The real main(). Qt's application proxy has no exceptions, so with a direct list the proxy goes to Chromium as
+    --proxy-server/--proxy-bypass-list, which Qt WebEngine follows only in system-configuration mode; the proxy's
+    username and password must still be sent without a prompt."""
+    seen: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            seen.append(self.path)
+            proxied = self.path.startswith("http://")
+            login = self.headers.get("Proxy-Authorization") == "Basic " + base64.b64encode(b"me:secret").decode()
+            body = (b"<!doctype html><title>wait</title><body>via proxy<script>fetch('http://direct.test/x')"
+                    b".then(r => r.text(), e => 'failed').then(t => { document.body.append(' + ' + t);"
+                    b" document.title = 'done'; })</script>") if proxied else b"direct"
+            self.send_response(200 if login or not proxied else 407)
+            if proxied and not login:
+                self.send_header("Proxy-Authenticate", 'Basic realm="test"')
+                body = b""
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    httpd.daemon_threads = True
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    profile = tmp_path / "data" / "Foxglove" / "Profiles" / "default"
+    profile.mkdir(parents=True)
+    (profile / "settings.json").write_text(json.dumps({"vpn": {
+        "mode": "custom", "type": "http", "host": "127.0.0.1", "port": port, "username": "me", "password": "secret",
+        "bypass": ["direct.test"]}}))
+    out = tmp_path / "text.txt"
+    env = dict(os.environ, FOXGLOVE_TEST_ROOT=str(tmp_path),
+               QTWEBENGINE_CHROMIUM_FLAGS=f'--no-sandbox --host-resolver-rules="MAP direct.test 127.0.0.1:{port}"')
+    try:
+        done = subprocess.run([sys.executable, str(Path(__file__).with_name("site_driver.py")), "text",
+                               "http://proxied.test", str(out)], env=env, capture_output=True, text=True, timeout=90)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    assert out.exists(), done.stderr[-3000:]
+    assert out.read_text() == "via proxy + direct"
+    assert "http://proxied.test/text" in seen and "/x" in seen
+    assert not any(path.startswith("http://direct.test") for path in seen)

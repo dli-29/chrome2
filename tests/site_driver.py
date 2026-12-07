@@ -2,6 +2,7 @@
 
     python3 site_driver.py set <base url> <how to quit>    # store site data, then quit that way
     python3 site_driver.py check <base url> <out.json>      # report which site data is still there
+    python3 site_driver.py text <base url> <out.txt>        # the page's text once its title is "done"
 
 The caller sets FOXGLOVE_TEST_ROOT (the profile lives under it). Nothing in foxglove.py is changed: the driver
 only wraps BrowserWindow.__init__ to get hold of the window main() creates.
@@ -106,12 +107,19 @@ def on_check(win) -> None:
     poll(win, "window.__result || ''", report)
 
 
+def on_text(win) -> None:
+    def report(value) -> None:
+        Path(arg).write_text(value, encoding="utf-8")
+        win.close_now()
+    poll(win, "document.title === 'done' ? document.body.innerText : ''", report)
+
+
 original_init = fg.BrowserWindow.__init__
 
 
 def init(self, *args, **kwargs) -> None:
     original_init(self, *args, **kwargs)
-    QTimer.singleShot(0, lambda: (on_set if mode == "set" else on_check)(self))
+    QTimer.singleShot(0, lambda: {"set": on_set, "check": on_check, "text": on_text}[mode](self))
 
 
 fg.BrowserWindow.__init__ = init

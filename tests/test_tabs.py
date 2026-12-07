@@ -130,6 +130,25 @@ def test_new_tabs_go_after_the_pinned_ones(window):
     assert [shows(t) for t in order(window)[1:]] == ["from pinned 1", "from pinned 2", "x", "a"]
 
 
+def test_closing_a_new_tab_returns_to_the_tab_it_was_opened_from(window):
+    a, b, c = open_tabs(window, "a", "b", "c")
+    window.focus_tab(a)
+    window.act_new_tab.trigger()
+    fresh = window.current_tab()
+    assert order(window) == [a, b, c, fresh]
+    loaded(window, fresh, page("search"))
+    window.act_close_tab.trigger()
+    wait_until(lambda: window.index_of(fresh) < 0, message="the new tab to close")
+    assert window.current_tab() is a
+    window.act_new_tab.trigger()
+    fresh = window.current_tab()
+    window.focus_tab(b)
+    window.focus_tab(fresh)
+    window.act_close_tab.trigger()
+    wait_until(lambda: window.index_of(fresh) < 0, message="the new tab to close")
+    assert window.current_tab() is c
+
+
 def test_tab_menu_pins_and_unpins(window):
     a, b = open_tabs(window, "a", "b")
     menu = window.tab_menu(b)

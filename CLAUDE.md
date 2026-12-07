@@ -26,6 +26,12 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - New Tab page (`NewTabPage`, Chrome look), privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
   applied at startup, changes restart the app), site settings + cookie manager (`CookieIndex`),
   Chrome identity for sites (`apply_browser_identity`).
+- VPN direct list (`vpn.bypass` in settings, sites that skip the proxy): Qt's application proxy has no exceptions, so
+  with a list `main()` passes `--proxy-server`/`--proxy-bypass-list`. Qt WebEngine follows those only in
+  system-configuration mode, which forgets the application proxy: pages then answer the proxy login from
+  `WebPage.proxy_login` and the extensions' downloader gets the proxy by hand. Without a list nothing changes.
+- `Backdrop` (the theme glow behind the chrome) is still on purpose: animated, it repainted the whole chrome 25
+  times a second (about 10% of a core at idle). Don't add always-on timers that repaint the chrome.
 - `anthropic` and `keyring` are optional imports: the browser must still start without them.
 
 ## Running and testing (in this Linux sandbox)

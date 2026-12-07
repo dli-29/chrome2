@@ -58,9 +58,9 @@ def slow():
 def download(window, server, name: str, body: bytes = b"hello"):
     """Download *name* from the test server into the window's download folder; the finished item."""
     server.add(f"/files/{name}", body)
-    count = len(window.downloads)
+    before = window.downloads[-1:]
     window.current_tab().load(QUrl(server.url(f"/files/{name}")))
-    wait_until(lambda: len(window.downloads) > count and window.downloads[-1].state == window.downloads[-1].D.DownloadCompleted,
+    wait_until(lambda: window.downloads[-1:] != before and window.downloads[-1].state == window.downloads[-1].D.DownloadCompleted,
                20, f"{name} to download")
     return window.downloads[-1]
 
@@ -82,11 +82,11 @@ def names(panel) -> list[str]:
     return [row.name.text() for row in rows(panel)]
 
 
-def drag_gesture(row) -> None:
-    """Press on the row and move the pointer further than the drag distance, as a hand does."""
+def drag_gesture(row, leave: bool = True) -> None:
+    """Press on the row and move the pointer out of the panel, as a hand does; with *leave* off, 40 px inside it."""
     start = QPoint(80, 12)
     QTest.mousePress(row, LEFT, NO_KEYS, start)
-    end = QPointF(start + QPoint(40, 40))
+    end = QPointF(row.mapFrom(row.parentWidget(), QPoint(-40, 80)) if leave else start + QPoint(40, 40))
     QApplication.sendEvent(row, QMouseEvent(QEvent.Type.MouseMove, end, QPointF(row.mapToGlobal(end.toPoint())),
                                             Qt.MouseButton.NoButton, LEFT, NO_KEYS))
 
@@ -155,8 +155,9 @@ def test_the_button_is_always_there_and_the_panel_stays_until_a_click_somewhere_
 
 def test_a_finished_download_drags_out_of_the_panel_onto_a_page(window, server, tmp_path, monkeypatch, fg):
     """A drag of a finished row carries the file itself, so a page's upload area reads it. The panel hides while the
-    file is dragged (the page under it can take the drop), closes after a drop and comes back after a drop nowhere.
-    A file that is gone and a download that failed do not drag."""
+    file is dragged (the page under it can take the drop), closes after a drop that Qt reports and comes back after
+    one that it does not (a drop nowhere; on a Mac a drop in another app too). A file that is gone and a download
+    that failed do not drag."""
     window.settings.set("download_dir", str(tmp_path))
     opened: list[str] = []
     monkeypatch.setattr(fg.QDesktopServices, "openUrl", staticmethod(lambda url: opened.append(url.toLocalFile()) or True))
@@ -207,7 +208,9 @@ def test_a_finished_download_drags_out_of_the_panel_onto_a_page(window, server, 
 
 def test_finished_downloads_come_back_in_the_next_session(harness, server, tmp_path, monkeypatch, fg):
     """The list was one session's. Now the files of the latest finished downloads are kept in the settings: the next
-    window lists the ones that are still there. Clear List and cleared history empty the list (the files stay)."""
+    window lists the ones that are still there, and takes the others out of the settings (the name of a deleted file
+    stayed there, where Clear List could not get to it). Clear List and cleared history empty the list (the files
+    stay)."""
     monkeypatch.setattr(fg, "RECENT_DOWNLOADS", 3)
     first = harness.window()
     first.settings.set("download_dir", str(tmp_path))
@@ -222,6 +225,7 @@ def test_finished_downloads_come_back_in_the_next_session(harness, server, tmp_p
 
     second = harness.window()
     assert [i.path.name for i in second.downloads] == ["two.txt", "four.txt"]
+    assert second.settings.get("recent_downloads") == [str(tmp_path / "two.txt"), str(tmp_path / "four.txt")]
     assert all(i.request is None and not i.active and i.fraction() == 1.0 for i in second.downloads)
     assert second.download_button.isVisible() and second._downloads_panel() is None
     second.show_downloads(toggle=True)
@@ -271,7 +275,8 @@ def test_a_download_in_full_screen_brings_the_hidden_toolbar_with_the_panel(wind
 def test_a_running_download_shows_in_the_panel_with_its_progress_and_cancel(window, slow, tmp_path, monkeypatch, fg):
     """The panel opens while the file still comes in: the row has the progress bar and Cancel, and the button shows
     the progress. The row keeps its height when the bar goes, so the panel never has to grow or shrink under the
-    pointer. Only a finished file is kept for the next session, and only a finished file drags."""
+    pointer. Only a finished file is kept for the next session, and only a finished file drags. Clear List was
+    set only when the panel made its rows: it stayed off after the download that opened the panel was complete."""
     window.settings.set("download_dir", str(tmp_path))
     drags: list = []
     monkeypatch.setattr(fg.QDrag, "exec", lambda drag, actions: drags.append(drag) or Qt.DropAction.IgnoreAction)
@@ -294,7 +299,7 @@ def test_a_running_download_shows_in_the_panel_with_its_progress_and_cancel(wind
     assert (tmp_path / "big.bin").stat().st_size == 200000 and row.status.text() == "Completed — 195.3 KB"
     assert not row.bar.isVisible() and row.height() == height and names(panel) == ["big.bin"]
     assert row.action.toolTip() == "Show in folder" and "Drag it" in row.toolTip()
-    assert button.progress < 0 and not button.attention
+    assert button.progress < 0 and not button.attention and panel.clear.isEnabled()
     assert window.settings.get("recent_downloads") == [str(tmp_path / "big.bin")]
 
     slow.gate.clear()
@@ -308,3 +313,108 @@ def test_a_running_download_shows_in_the_panel_with_its_progress_and_cancel(wind
     assert row.status.text() == "Canceled" and row.action.toolTip() == "Retry" and not row.bar.isVisible()
     drag_gesture(row)
     assert not drags and window.settings.get("recent_downloads") == [str(tmp_path / "big.bin")]
+
+
+def test_a_short_window_shows_the_latest_downloads_that_fit(window, server, tmp_path):
+    """Eight rows are taller than a short window: the lower rows and the two buttons went under the window's edge,
+    where no pointer gets to them. The panel now keeps the latest rows that fit, and all of them in a tall window."""
+    window.settings.set("download_dir", str(tmp_path))
+    window.resize(1000, 380)
+    spin(0.2)
+    for number in range(6):
+        download(window, server, f"file{number}.txt")
+    panel = open_panel(window)
+    spin(0.4)
+    shown = names(panel)
+    assert 1 <= len(shown) < 6 and shown == [f"file{number}.txt" for number in range(5, 5 - len(shown), -1)]
+    assert window.rect().contains(panel.geometry()) and len(window.downloads) == 6
+
+    window.resize(1000, 900)
+    spin(0.2)
+    window.show_downloads()
+    assert names(panel) == [f"file{number}.txt" for number in range(5, -1, -1)]
+
+
+def test_the_keyboard_goes_back_to_the_page_when_the_panel_goes(window, server, tmp_path, monkeypatch, fg):
+    """A panel that its button opened holds the keyboard. Hidden for a drag, it gave the keyboard to the address bar,
+    which selects the whole address: the next key replaced it, and Return loaded the page again. Closed, it gave the
+    keyboard to no widget, and the page got no key until a click."""
+    window.settings.set("download_dir", str(tmp_path))
+    tab = window.current_tab()
+    server.add("/page", b"<!doctype html><title>page</title><input autofocus>", "text/html")
+    assert load(tab.page, server.url("/page"))
+    download(window, server, "letter.txt")
+    open_panel(window)
+    window.show_downloads(toggle=True)
+    wait_until(lambda: window._downloads_panel() is None, 10, "the panel that the download opened to close")
+    window.activateWindow()
+    tab.view.setFocus()
+    page_widgets = (tab.view, tab.view.focusProxy())
+    assert QApplication.focusWidget() in page_widgets
+
+    window.show_downloads(toggle=True)
+    panel = open_panel(window)
+    assert QApplication.focusWidget() is panel
+    during: list = []
+    monkeypatch.setattr(fg.QDrag, "exec", lambda drag, actions: during.append(QApplication.focusWidget()) or Qt.DropAction.CopyAction)
+    drag_gesture(rows(panel)[0])
+    wait_until(lambda: sip.isdeleted(panel) or not panel.isVisible(), 10, "the panel to close after the drop")
+    assert during[0] in page_widgets and QApplication.focusWidget() in page_widgets
+    assert not window.url_bar.hasFocus() and not window.url_bar.selectedText()
+
+    window.show_downloads(toggle=True)
+    panel = open_panel(window)
+    assert QApplication.focusWidget() is panel
+    QTest.keyClick(panel, Qt.Key.Key_Escape)
+    wait_until(lambda: window._downloads_panel() is None, 10, "Escape to close the panel")
+    assert QApplication.focusWidget() in page_widgets
+
+
+def test_a_click_that_claude_makes_in_the_page_leaves_the_panel_open(window, server, tmp_path, fg):
+    """Claude's clicks go to the page with sendEvent. The panel took each one for a click somewhere else and closed,
+    though the owner clicked nowhere. The owner's click in the same place still closes it."""
+    window.settings.set("download_dir", str(tmp_path))
+    download(window, server, "letter.txt")
+    panel, tab = open_panel(window), window.current_tab()
+    target = fg.AgentBrowser._input_target(tab)
+    at = QPoint(40, target.height() - 40)
+    assert not panel.geometry().contains(target.mapTo(window, at))
+    press = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(at), QPointF(target.mapToGlobal(at)), LEFT, LEFT, NO_KEYS)
+    fg.AgentBrowser._send(tab, target, press)
+    spin(0.3)
+    assert window._downloads_panel() is panel and not panel.leaving
+
+    QTest.mouseClick(target, LEFT, NO_KEYS, at)
+    wait_until(lambda: window._downloads_panel() is None, 10, "the owner's click to close the panel")
+
+
+def test_a_click_that_moves_inside_the_panel_opens_the_file_and_drags_nothing(window, server, tmp_path, monkeypatch, fg):
+    """The drag started after the usual few pixels, and the panel hides for a drag: a click with a small move, or a
+    drag let go at once, dropped the file on the page under the panel, which could read it. The drag now starts when
+    the pointer leaves the panel, and a release inside it is a click."""
+    window.settings.set("download_dir", str(tmp_path))
+    opened: list[str] = []
+    drags: list = []
+    monkeypatch.setattr(fg.QDesktopServices, "openUrl", staticmethod(lambda url: opened.append(url.toLocalFile()) or True))
+    monkeypatch.setattr(fg.QDrag, "exec", lambda drag, actions: drags.append(drag) or Qt.DropAction.CopyAction)
+    download(window, server, "statement.txt")
+    panel = open_panel(window)
+    row = rows(panel)[0]
+    drag_gesture(row, leave=False)
+    assert not drags and panel.isVisible() and window._downloads_panel() is panel
+    QTest.mouseRelease(row, LEFT, NO_KEYS, QPoint(120, 52))
+    assert opened == [str(tmp_path / "statement.txt")] and not drags
+
+
+def test_a_file_downloaded_again_to_the_same_place_has_one_row(window, server, tmp_path):
+    """The first file was moved away and the same file came again: two rows had one path, the older row opened and
+    dragged the newer file, and the next session listed the path twice."""
+    window.settings.set("download_dir", str(tmp_path))
+    download(window, server, "report.pdf", b"first")
+    (tmp_path / "report.pdf").unlink()
+    download(window, server, "report.pdf", b"second one")
+    download(window, server, "other.txt")
+    panel = open_panel(window)
+    spin(0.4)
+    assert names(panel) == ["other.txt", "report.pdf"] and rows(panel)[1].status.text() == "Completed — 10 B"
+    assert window.settings.get("recent_downloads") == [str(tmp_path / "report.pdf"), str(tmp_path / "other.txt")]

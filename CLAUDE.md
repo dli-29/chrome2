@@ -55,13 +55,20 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   screen and `_watch_toolbar` shows it while the pointer is at the top edge.
 - Downloads (`DownloadsPanel`, `DownloadRow`, `DownloadItem`): the toolbar button is always there. The panel is a
   pinned `Panel` inside the window, and it stays open until a press somewhere else (an application event filter, by
-  position). It was a pop-up window that went away by itself. A download opens it and leaves the keyboard where it
-  is; in full screen with the toolbar hidden, the toolbar shows for as long as the panel is open. A finished row
+  position, and only `spontaneous()` presses: Claude's clicks in a page come from `sendEvent`). It was a pop-up
+  window that went away by itself. A download opens it and leaves the keyboard where it is; the button and the menu
+  item give it the keyboard, and a pinned panel that holds the keyboard gives it to the page before it hides or
+  closes (`Panel.hand_back_focus`: a hidden panel gave it to the address bar, a disabled one to no widget). In
+  full screen with the toolbar hidden, the toolbar shows for as long as the panel is open. A finished row
   drags out as a file (`_drag_out`, a `QDrag` with the file's URL): the panel hides during the drag, so the page
-  under it can take the drop. The files of the latest finished downloads (`RECENT_DOWNLOADS`) are kept in the
-  setting `recent_downloads` for the next session (a `DownloadItem` with no request); Clear List and cleared
-  history empty it. A row added to a visible panel must be shown before `adjustSize()`: a layout shows a new child
-  later, and until then the child has no height.
+  under it can take the drop. The drag starts when the pointer leaves the panel: started on the row, a click with a
+  small move dropped the file on the page under the hidden panel. `QDrag.exec` on a Mac reports a drop in another
+  app (Finder) as ignored (QTBUG-128279), so the panel comes back after it, as after a drop nowhere. The files of
+  the latest finished downloads (`RECENT_DOWNLOADS`) are kept in the setting `recent_downloads` for the next
+  session (a `DownloadItem` with no request), one item for each path; startup takes out files that are gone, Clear
+  List and cleared history empty it. A row added to a visible panel must be shown before `adjustSize()`: a layout
+  shows a new child later, and until then the child has no height. A short window gets the latest rows that fit
+  (`fill`).
 - `anthropic` and `keyring` are optional imports: the browser must still start without them.
 
 ## Running and testing (in this Linux sandbox)

@@ -109,7 +109,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.11"
+APP_VERSION = "1.11.1"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -9199,10 +9199,17 @@ class Panel(QFrame):
         step(motion.startValue())
         motion.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
+    def hand_back_focus(self) -> None:
+        """A pinned panel that holds the keyboard gives it to the page before it goes. Hidden with it, the panel gave
+        it to the address bar, which selects the address for the next key; disabled with it, to no widget."""
+        if self.isAncestorOf(QApplication.focusWidget()) and (tab := self.window().current_tab()) is not None:
+            tab.view.setFocus()
+
     def closeEvent(self, event) -> None:
         if self.pinned and not self.leaving and self.isVisible():
             event.ignore()
             self.leaving = True
+            self.hand_back_focus()
             self.setEnabled(False)
             self._glide(False, self.close)
             return
@@ -10022,7 +10029,7 @@ class DownloadRow(QFrame):
         super().__init__()
         self.item = item
         self.win = win
-        self._pressed: QPoint | None = None
+        self._pressed = False
         self._done: bool | None = None
         self.setObjectName("DownloadRow")
         layout = QHBoxLayout(self)
@@ -10083,38 +10090,42 @@ class DownloadRow(QFrame):
                 pass
 
     def mousePressEvent(self, event) -> None:
-        self._pressed = event.position().toPoint() if event.button() == Qt.MouseButton.LeftButton else None
+        self._pressed = event.button() == Qt.MouseButton.LeftButton
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if (self._pressed is not None and self.item.state == DownloadItem.D.DownloadCompleted
-                and (event.position().toPoint() - self._pressed).manhattanLength() >= QApplication.startDragDistance()
+        """The drag starts when the pointer leaves the panel. The panel hides for the drag: started on the row, a
+        click with a small move ended as a drop of the file on the page under the panel."""
+        panel = self.parentWidget()
+        if (self._pressed and self.item.state == DownloadItem.D.DownloadCompleted
+                and not panel.rect().contains(panel.mapFromGlobal(event.globalPosition().toPoint()))
                 and self.item.path.is_file()):
-            self._pressed = None
+            self._pressed = False
             self._drag_out()
             return
         super().mouseMoveEvent(event)
 
     def _drag_out(self) -> None:
         """The panel goes out of the way while the file is dragged, so every part of the page can take it. It comes
-        back when the file was dropped nowhere."""
+        back when Qt reports no drop: a drop nowhere, and on a Mac a drop in another app too (QTBUG-128279)."""
         panel = self.parentWidget()
         drag = QDrag(self.window())
         data = QMimeData()
         data.setUrls([QUrl.fromLocalFile(str(self.item.path))])
         drag.setMimeData(data)
         drag.setPixmap(file_icon(self.item.path).pixmap(QSize(32, 32)))
+        panel.hand_back_focus()
         panel.hide()
         dropped = drag.exec(Qt.DropAction.CopyAction) != Qt.DropAction.IgnoreAction
         if not sip.isdeleted(panel):
             panel.close() if dropped else panel.show()
 
     def mouseReleaseEvent(self, event) -> None:
-        if (event.button() == Qt.MouseButton.LeftButton and self._pressed is not None
+        if (event.button() == Qt.MouseButton.LeftButton and self._pressed
                 and self.item.state == DownloadItem.D.DownloadCompleted):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.item.path)))
             self.parentWidget().close()
-        self._pressed = None
+        self._pressed = False
         super().mouseReleaseEvent(event)
 
 
@@ -10148,24 +10159,32 @@ class DownloadsPanel(Panel):
 
     def fill(self) -> None:
         """The rows, made again: a download that starts while the panel is open comes in at the top. Each row is
-        shown here: a widget that a layout shows later does not count in the panel's new height."""
-        while (old := self.rows.takeAt(0)) is not None:
-            old.widget().hide()
-            old.widget().deleteLater()
+        shown here: a widget that a layout shows later does not count in the panel's new height. A short window
+        gets the latest rows that fit above the footer."""
+        while self.rows.count():
+            self._drop(0)
         empty = tone_label("No downloads yet.", "dim")
         empty.setContentsMargins(8, 12, 8, 12)
         items = list(reversed(self.win.downloads))[:RECENT_DOWNLOADS]
         for widget in [DownloadRow(item, self.win) for item in items] or [empty]:
             self.rows.addWidget(widget)
             widget.show()
+        while self.rows.count() > 1 and self.sizeHint().height() > self.win.content.height():
+            self._drop(self.rows.count() - 1)
         self.clear.setEnabled(any(not i.active for i in self.win.downloads))
         self.adjustSize()
         self.reposition()
 
+    def _drop(self, index: int) -> None:
+        row = self.rows.takeAt(index).widget()
+        row.hide()
+        row.deleteLater()
+
     def eventFilter(self, watched, event) -> bool:
         """A press anywhere but on the panel and its button closes it. By position: a press that no widget of the
-        panel takes goes on to the window, and is still a press on the panel."""
-        if event.type() == QEvent.Type.MouseButtonPress and not self.leaving:
+        panel takes goes on to the window, and is still a press on the panel. Only a press from the window system:
+        Claude's clicks in a page come from sendEvent, and the owner did not make them."""
+        if event.type() == QEvent.Type.MouseButtonPress and event.spontaneous() and not self.leaving:
             at, button = event.globalPosition().toPoint(), self.win.download_button
             if not (self.rect().contains(self.mapFromGlobal(at)) or button.rect().contains(button.mapFromGlobal(at))):
                 self.close()
@@ -16767,6 +16786,7 @@ class BrowserWindow(QMainWindow):
         self.closed_tabs: list[dict] = []
         self.downloads: list[DownloadItem] = [DownloadItem(path=Path(p)) for p in settings.get("recent_downloads")
                                               if isinstance(p, str) and os.path.isfile(p)]
+        settings.set("recent_downloads", [str(i.path) for i in self.downloads])
         self.popups: set[PopupWindow] = set()
         self.certificate_exceptions: set[str] = set()
         self._closing = False
@@ -18713,22 +18733,25 @@ class BrowserWindow(QMainWindow):
         request.accept()
         item = DownloadItem(request)
         item.changed.connect(self._update_download_button)
-        self.downloads.append(item)
+        self.downloads = [i for i in self.downloads if i.active or i.path != target] + [item]
         self._update_download_button()
         QTimer.singleShot(150, self.show_downloads)
 
     def _update_download_button(self) -> None:
         """The button's progress, and the finished files that the next session shows again."""
         active = [i for i in self.downloads if i.active]
+        panel = self._downloads_panel()
         if active:
             total = sum(i.total for i in active if i.total > 0)
             received = sum(i.received for i in active if i.total > 0)
             self.download_button.progress = received / total if total > 0 else 0.0
         else:
             if self.download_button.progress >= 0:
-                self.download_button.attention = self._downloads_panel() is None
+                self.download_button.attention = panel is None
             self.download_button.progress = -1.0
         self.download_button.update()
+        if panel is not None:
+            panel.clear.setEnabled(len(active) < len(self.downloads))
         done = [str(i.path) for i in self.downloads if i.state == DownloadItem.D.DownloadCompleted]
         self.settings.set("recent_downloads", done[-RECENT_DOWNLOADS:])
 

@@ -8068,7 +8068,7 @@ class SuggestionDelegate(QStyledItemDelegate):
             second_color = P.TEXT_3
         else:
             first, second = (title or url), (f" — {url}" if title else "")
-            second_color = P.ACCENT
+            second_color = P.TEXT_2
         first = metrics.elidedText(first, Qt.TextElideMode.ElideRight, int(available * (0.6 if second else 1)))
         painter.setPen(QColor(P.TEXT))
         text_rect = QRect(x, rect.top(), available, rect.height())

@@ -1,4 +1,4 @@
-"""The look: colour themes, the backdrop, and foxglove://settings (chrome://settings)."""
+"""The look: black and grey, the backdrop, and foxglove://settings (chrome://settings)."""
 from __future__ import annotations
 
 import json
@@ -15,20 +15,18 @@ def settings_page(fg, window, harness):
     """The real settings page on the window's profile (the harness serves a stub for foxglove://)."""
     harness.profile.removeUrlSchemeHandler(harness.pages_handler)
     page = fg.SettingsPage(window.settings, "", harness.profile)
-    ntp = fg.NewTabPage(window.settings, window.history, window.favicons, harness.profile)
-    harness.profile.installUrlSchemeHandler(b"foxglove", fg.InternalPages(ntp, harness.profile, page))
+    harness.profile.installUrlSchemeHandler(b"foxglove", fg.InternalPages(lambda: fg.newtab_html(window.settings),
+                                                                         harness.profile, page))
     page.command.connect(window.settings_command)
     window.resize(1280, 900)
-    yield page
-    window.settings.set("ui_theme", fg.DEFAULT_THEME)
-    window.apply_theme()
+    return page
 
 
 def open_settings(window):
     window.show_settings()
     tab = window.current_tab()
     wait_until(lambda: tab.url().host() == "settings", 10, "the settings tab")
-    poll_js(tab.page, "document.readyState === 'complete' && document.querySelectorAll('.theme').length === 7")
+    poll_js(tab.page, "document.readyState === 'complete' && !!document.querySelector('[data-key=user_name]')")
     return tab
 
 
@@ -42,9 +40,9 @@ def test_settings_is_a_page_in_a_tab(fg, window, settings_page):
     window.open_new_tab()
     window.show_settings()  # the open one again, not another
     assert window.tab_bar.count() == count + 1 and window.current_tab() is tab
-    names = run_js(tab.page, "[...document.querySelectorAll('.theme .name')].map((n) => n.textContent)")
-    assert names == ["Dusk", "Aurora", "Ember", "Lagoon", "Orchid", "Graphite", "Custom"]
-    assert run_js(tab.page, "document.querySelector('.theme[aria-checked=true]').dataset.theme") == "dusk"
+    assert run_js(tab.page, "document.querySelectorAll('.theme, #themes, #custom, .aura').length") == 0  # one look
+    assert run_js(tab.page, "getComputedStyle(document.body).backgroundColor") == \
+        "rgb({}, {}, {})".format(*QColor(fg.P.TOOLBAR).getRgb()[:3])
 
 
 def test_the_page_changes_settings_and_the_window_follows(fg, window, settings_page, qapp):
@@ -58,46 +56,11 @@ def test_the_page_changes_settings_and_the_window_follows(fg, window, settings_p
     run_js(tab.page, "const s = document.querySelector('[data-key=search_engine]'); s.value = 'DuckDuckGo';"
                      "s.dispatchEvent(new Event('change')); 1")
     wait_until(lambda: settings.get("search_engine") == "DuckDuckGo", 5, "the search engine")
-    # a theme: the page, the accent and the window's glow all change
-    run_js(tab.page, "document.querySelector('.theme[data-theme=ember]').click(); 1")
-    wait_until(lambda: fg.P.ACCENT == "#ffb36b", 5, "Ember's accent")
-    assert settings.get("ui_theme") == "ember"
-    assert [c.name() for c in window.backdrop.glows] == list(fg.THEMES["ember"][2])
-    assert fg.P.ACCENT in qapp.styleSheet()
-    assert poll_js(tab.page, "document.querySelector('.theme[aria-checked=true]').dataset.theme") == "ember"
-    # custom colours
-    run_js(tab.page, "document.querySelector('.theme[data-theme=custom]').click(); 1")
-    assert poll_js(tab.page, "document.querySelector('#custom').classList.contains('open') && !document.querySelector('#custom').inert")
-    run_js(tab.page, """document.querySelector('.chip[data-custom=accent]').click();
-const i = document.querySelector('#hex'); i.value = '33AA77'; i.dispatchEvent(new Event('change')); 1""")
-    wait_until(lambda: fg.P.ACCENT == "#33aa77", 5, "the custom accent")
-    assert settings.get("ui_theme") == "custom" and settings.get("ui_custom")["accent"] == "#33aa77"
-    assert poll_js(tab.page, "getComputedStyle(document.querySelector('.theme.custom .swatch')).getPropertyValue('--a')"
-                             ".trim() === '#33aa77'")  # the Custom tile shows the new colours
-    assert fg.P.ON_ACCENT == "#ffffff"  # (a dark accent gets light text)
-    # a preset, then a drag across the colour square, change the chosen glow
-    run_js(tab.page, "document.querySelector('.chip[data-custom=\"1\"]').click(); document.querySelector('#presets button').click(); 1")
-    wait_until(lambda: settings.get("ui_custom")["glow"][1] == "#6d7cff", 5, "the preset")
-    run_js(tab.page, """{const sv = document.querySelector('#sv'), r = sv.getBoundingClientRect();
-const at = (type, x, y) => sv.dispatchEvent(new PointerEvent(type, {pointerId: 1, bubbles: true, clientX: r.left + x * r.width, clientY: r.top + y * r.height}));
-at('pointerdown', 0.1, 0.1); at('pointermove', 0.5, 0.5); at('pointerup', 0.99, 0.01);} 1""")
-    wait_until(lambda: settings.get("ui_custom")["glow"][1] not in ("#6d7cff",), 5, "the dragged colour")
-    glow = QColor(settings.get("ui_custom")["glow"][1])
-    assert glow.valueF() > 0.95 and glow.hsvSaturationF() > 0.9  # top right: bright and saturated
-    assert settings.get("ui_custom")["accent"] == "#33aa77"
-    # the keyboard: arrows on the hue bar turn the hue, and it's saved when the key comes up
-    before = settings.get("ui_custom")["glow"][1]
-    run_js(tab.page, """{const h = document.querySelector('#hue'); h.focus();
-for (const type of ['keydown', 'keydown', 'keyup']) h.dispatchEvent(new KeyboardEvent(type, {key: 'ArrowRight', shiftKey: true, bubbles: true}));} 1""")
-    wait_until(lambda: settings.get("ui_custom")["glow"][1] != before, 5, "the keyboard's colour")
-    assert QColor(settings.get("ui_custom")["glow"][1]).hsvHue() != QColor(before).hsvHue()
-    assert run_js(tab.page, "document.querySelector('#hue').tabIndex === 0 && document.querySelector('#sv').getAttribute('aria-valuetext')")
-    before = settings.get("ui_custom")["glow"][1]  # a key held while focus moves on: still saved
-    run_js(tab.page, """{const h = document.querySelector('#sv'); h.focus();
-h.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', shiftKey: true, bubbles: true})); h.blur();} 1""")
-    wait_until(lambda: settings.get("ui_custom")["glow"][1] != before, 5, "the colour saved on blur")
-    run_js(tab.page, "document.querySelector('.theme[data-theme=dusk]').click(); 1")
-    assert poll_js(tab.page, "document.querySelector('#custom').inert")
+    # the name for the New Tab page's greeting
+    run_js(tab.page, "const n = document.querySelector('[data-key=user_name]'); n.value = '  Dylan ';"
+                     "n.dispatchEvent(new Event('change', {bubbles: true})); 1")
+    wait_until(lambda: settings.get("user_name") == "Dylan", 5, "the name")
+    assert poll_js(tab.page, "document.querySelector('#saved.show').textContent") == "Name saved"
 
 
 def test_the_rail_scrolls_to_the_section(fg, window, settings_page):
@@ -137,29 +100,79 @@ def test_the_settings_api_only_answers_its_own_page(fg, window, settings_page, h
     for request in ({"action": "set", "key": "single_process", "value": True},  # not one the page shows
                     {"action": "set", "key": "memory_saver", "value": "yes"},
                     {"action": "set", "key": "search_engine", "value": "Evil"},
-                    {"action": "set", "key": "ui_theme", "value": "neon"},
+                    {"action": "set", "key": "ui_theme", "value": "ember"},  # (the colour themes are gone)
                     {"action": "set", "key": "search_engine", "value": []},  # (unhashable: refused, not a crash)
-                    {"action": "set", "key": "ui_theme", "value": {}},
+                    {"action": "set", "key": ["user_name"], "value": "x"},
+                    {"action": "set", "key": {"user_name": 1}, "value": "x"},
                     {"action": "set", "key": "website_appearance", "value": ["dark"]},
-                    {"action": "set", "key": "ui_custom", "value": {"glow": ["#fff", "#000000", "#000000"], "accent": "#000000"}},
-                    {"action": "set", "key": "ui_custom", "value": {"glow": ["red"] * 3, "accent": "#000000"}},
+                    {"action": "set", "key": "user_name", "value": "x" * 61},
+                    {"action": "set", "key": "user_name", "value": 7},
+                    {"action": "set", "key": "homepage", "value": "x" * 4097},
                     {"action": "command", "name": "quit"}, {"action": "nope"}):
-        with pytest.raises(fg.NtpError):
+        with pytest.raises(fg.PageError):
             handle(request)
     assert settings.get("single_process") is False and settings.get("search_engine") == "Google"
-    # a broken saved custom theme falls back to the default one
-    settings.set("ui_theme", "custom")
-    settings.set("ui_custom", {"glow": "x"})
-    assert fg.theme_of(settings) == fg.THEMES["dusk"][1:]
+    assert settings.get("user_name") == "" and settings.get("homepage") == ""
+    assert handle({"action": "set", "key": "user_name", "value": " " + "x" * 59})["values"]["user_name"] == "x" * 59
     # other pages can't call it, the page can't without its token
     tab = open_settings(window)
-    call = "return (await (await fetch('foxglove://settings/api', {method: 'POST', headers: {'X-NTP-Token': %s}, " \
-           "body: JSON.stringify({action: 'state'})})).json()).error || 'ok'"
+    call = "try { return (await (await fetch('foxglove://settings/api', {method: 'POST', headers: {'X-NTP-Token': %s}, " \
+           "body: JSON.stringify({action: 'state'})})).json()).error || 'ok'; } catch (e) { return 'refused'; }"
     assert run_js_async(tab.page, call % json.dumps(settings_page.token)) == "ok"
     assert run_js_async(tab.page, call % json.dumps("guess")) == "Not allowed"
     window.open_new_tab()
     assert load(window.current_tab().page, "foxglove://newtab")
-    assert run_js_async(window.current_tab().page, call % json.dumps(settings_page.token)) == "Not allowed"
+    assert run_js_async(window.current_tab().page, call % json.dumps(settings_page.token)) in ("Not allowed", "refused")
+
+
+class _Job:
+    def __init__(self, initiator: str, token: str = "", method: bytes = b"POST"):
+        self._initiator, self._token, self._method = initiator, token, method
+
+    def initiator(self):
+        return QUrl(self._initiator)
+
+    def requestHeaders(self):
+        return {b"X-NTP-Token": self._token.encode()} if self._token else {}
+
+    def requestMethod(self):
+        return self._method
+
+
+def test_only_the_settings_origin_with_its_token_is_trusted(fg, window, settings_page):
+    token = settings_page.token
+    assert settings_page.trusted(_Job("foxglove://settings", token))
+    for job in (_Job("https://evil.example", token), _Job("chrome-extension://abcdefghijklmnopabcdefghijklmnop", token),
+                _Job("foxglove://newtab", token), _Job("", token), _Job("foxglove://settings", "x" + token),
+                _Job("foxglove://settings")):
+        assert not settings_page.trusted(job)
+        assert settings_page.api(job) is None
+    assert settings_page.api(_Job("foxglove://settings", token, b"GET")) is None
+
+
+def spread(color: QColor) -> int:
+    """How far a colour is from grey."""
+    return max(color.red(), color.green(), color.blue()) - min(color.red(), color.green(), color.blue())
+
+
+def test_the_look_is_black_and_grey(fg, window):
+    """(The owner asked for no colour: the themes, their glows and the lilac accent went. Red and amber stay for what
+    is wrong.)"""
+    greys = {name: QColor(value) for name, value in vars(fg.P).items()
+             if name.isupper() and name not in ("DANGER", "WARNING") and value.startswith("#")}
+    assert len(greys) > 20 and not {name: c.name() for name, c in greys.items() if spread(c) > 10}
+    assert fg.P.ACCENT_SOFT.startswith("rgba(255, 255, 255,") and QColor(fg.P.FRAME).lightness() < 16
+    assert QColor(fg.P.ACCENT).lightness() > 230 and QColor(fg.P.ON_ACCENT).lightness() < 20  # white buttons, dark text
+    window.resize(1000, 700)
+    window.show()
+    window.toggle_agent_panel(True)
+    spin(0.3)
+    top = window.content.mapTo(window, fg.QPoint(0, 0)).y()
+    assert top > 60
+    chrome = window.grab(fg.QRect(0, 0, window.width(), top)).toImage()  # the tabs and the toolbar, Claude's icon too
+    assert max(spread(chrome.pixelColor(x, y)) for x in range(chrome.width()) for y in range(chrome.height())) <= 12
+    panel = window.agent_panel.grab().toImage()
+    assert max(spread(panel.pixelColor(x, y)) for x in range(0, panel.width(), 2) for y in range(0, panel.height(), 2)) <= 12
 
 
 def test_backdrop_glows_around_a_rounded_card(fg, window):
@@ -168,9 +181,10 @@ def test_backdrop_glows_around_a_rounded_card(fg, window):
     spin(0.2)
     backdrop = window.backdrop
     image = window.grab().toImage()
-    base = QColor(fg.THEMES["dusk"][1])
+    base = QColor(fg.P.FRAME)
     top = image.pixelColor(500, 6)
     assert abs(top.red() - base.red()) + abs(top.green() - base.green()) + abs(top.blue() - base.blue()) > 20  # a glow
+    assert spread(top) <= 8  # grey light
     card = window.side_split.geometry()
     assert card.left() == 7 and window.width() - card.right() - 1 == 7  # the pages float on the backdrop
     assert all(c.isVisible() for c in window.content.corners)
@@ -287,22 +301,14 @@ def test_address_bar_icons_sit_in_the_middle_of_its_round_ends(fg, window, qapp)
         assert centre.y() + 0.5 == pytest.approx(half, abs=1)
 
 
-def test_claude_the_panels_and_new_tabs_follow_the_theme(fg, window):
-    """(The Claude panel, the VPN and notes panels kept the default theme's greys; a new tab flashed white.)"""
+def test_claude_the_panels_and_new_tabs_have_the_same_greys(fg, window):
+    """(The Claude panel, the VPN and notes panels had greys of their own; a new tab flashed white.)"""
     window.show()
     window.toggle_agent_panel(True)
-    try:
-        window.settings.set("ui_theme", "ember")
-        window.apply_theme()
-        base = fg.THEMES["ember"][1]
-        assert fg.P.FRAME == base and fg.P.PANEL == fg._mix("#ffffff", base, .06) and fg.P.TOOLBAR == fg._mix("#ffffff", base, .045)
-        assert f"#Panel {{ background: {fg.P.PANEL}" in fg.QApplication.instance().styleSheet()  # VPN, notes, ...
-        assert f"#AgentPanel {{ background: {fg.P.TOOLBAR}" in window.agent_panel.styleSheet()
-        window.open_new_tab()
-        assert window.current_tab().page.backgroundColor() == QColor(fg.P.TOOLBAR)  # before the page paints: no flash
-    finally:
-        window.settings.set("ui_theme", fg.DEFAULT_THEME)
-        window.apply_theme()
+    assert f"#Panel {{ background: {fg.P.PANEL}" in fg.QApplication.instance().styleSheet()  # VPN, notes, ...
+    assert f"#AgentPanel {{ background: {fg.P.TOOLBAR}" in window.agent_panel.styleSheet()
+    window.open_new_tab()
+    assert window.current_tab().page.backgroundColor() == QColor(fg.P.TOOLBAR)  # before the page paints: no flash
 
 
 def test_the_loading_spinner_repaints_the_tab_strip_15_times_a_second(fg, qapp):

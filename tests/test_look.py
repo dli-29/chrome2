@@ -1,5 +1,5 @@
-"""Chrome 2's look: the name, the logo, Chrome's New Tab page (and its channel to the browser, which nothing else may
-use), the privacy screen and the macOS app made by --install-app."""
+"""Chrome 2's look: the name, the logo, the New Tab page (a greeting, which only the browser may read), the privacy
+screen and the macOS app made by --install-app."""
 from __future__ import annotations
 
 import hashlib
@@ -64,11 +64,13 @@ def test_the_data_folder_and_extension_ids_dont_move(fg, harness, tmp_path):
     # a profile written by the browser before the rename (hard-coded old place) is the one it opens now
     old = Path(os.environ["XDG_DATA_HOME"]) / "Foxglove" / "Profiles" / "renamed-profile"
     old.mkdir(parents=True, exist_ok=True)
-    (old / "settings.json").write_text(json.dumps({"search_engine": "Bing", "website_appearance": "light"}))
+    (old / "settings.json").write_text(json.dumps({"search_engine": "Bing", "website_appearance": "light", "ui_theme": "ember",
+                                                   "ntp_shortcuts": [{"title": "A", "url": "https://a.example/"}]}))
     (old / "extensions.json").write_text(json.dumps({"abcdefghijklmnopabcdefghijklmnop": {"enabled": True}}))
     profile_dir = fg.set_application_names() / "Profiles" / "renamed-profile"
     settings = fg.Settings(profile_dir / "settings.json")
     assert settings.get("search_engine") == "Bing" and settings.get("privacy_screen") is True  # (new keys: defaults)
+    assert settings.get("user_name") == ""  # (keys of the colour themes and the shortcuts, now gone: no harm)
     assert fg.read_json(profile_dir / "extensions.json", {}) == {"abcdefghijklmnopabcdefghijklmnop": {"enabled": True}}
     # an unpacked extension keeps the ID it was given as "Foxglove:<folder>" (and with it its data)
     src = simple_ext(tmp_path / "unpacked", "Same ID")
@@ -77,7 +79,7 @@ def test_the_data_folder_and_extension_ids_dont_move(fg, harness, tmp_path):
     assert entry.id == fg.extension_id_from_key(key)
 
 
-def test_the_logo_is_chromes(fg):
+def test_the_logo_is_chromes(fg, qapp):
     image = fg.logo_image(480)
     def color(x, y):
         return image.pixelColor(x, y).name()
@@ -94,31 +96,34 @@ def test_the_logo_is_chromes(fg):
     # left of the ring's top, red goes on down
     assert near(color(300, 125), "#fbbc04") and near(color(300, 115), "#ea4335") and near(color(180, 125), "#ea4335")
     assert fg.icons().app_icon().availableSizes()  # the Dock / taskbar icon
+    mono = fg.logo_image(480, svg=fg.LOGO_MONO_SVG)  # inside the window (tab icon, Settings, privacy screen): greys
+    points = [mono.pixelColor(x, y) for x, y in ((240, 240), (240, 20), (420, 300), (60, 300))]
+    assert all(max(c.red(), c.green(), c.blue()) - min(c.red(), c.green(), c.blue()) <= 10 for c in points)
+    assert mono.pixelColor(240, 240).name() != mono.pixelColor(240, 20).name() != mono.pixelColor(420, 300).name()
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
-#  Chrome's New Tab page
+#  The New Tab page
 # ══════════════════════════════════════════════════════════════════════════════════════════
 @pytest.fixture
 def ntp(fg, window, harness):
     """The real New Tab page on the window's profile (the harness serves a stub)."""
     harness.profile.removeUrlSchemeHandler(harness.pages_handler)
-    service = fg.NewTabPage(window.settings, window.history, window.favicons, harness.profile)
-    harness.profile.installUrlSchemeHandler(b"foxglove", fg.InternalPages(service, harness.profile))
+    harness.profile.installUrlSchemeHandler(b"foxglove", fg.InternalPages(lambda: fg.newtab_html(window.settings),
+                                                                         harness.profile))
+    window.settings.set("user_name", "Dylan")
     window.resize(1280, 900)
-    return service
 
 
 def open_ntp(window):
     tab = window.current_tab()
     assert load(tab.page, NTP)
-    poll_js(tab.page, "!!document.getElementById('tiles') && document.readyState === 'complete'")
+    poll_js(tab.page, "!!document.querySelector('h1') && document.readyState === 'complete'")
     return tab.page
 
 
-def tiles(page) -> list[list[str]]:
-    return run_js(page, "[...document.querySelectorAll('#tiles a.tile')].map((a) => "
-                        "[a.querySelector('.tile-title span').textContent, a.getAttribute('href')])")
+def greeting_shown(window) -> str:
+    return run_js(open_ntp(window), "document.querySelector('h1').textContent")
 
 
 def style(page, selector: str, prop: str) -> str:
@@ -130,178 +135,71 @@ def rgb(color: str) -> str:
     return f"rgb({c.red()}, {c.green()}, {c.blue()})"
 
 
-def ntp_api(page, body: dict) -> str:
-    token = run_js(page, "JSON.parse(document.getElementById('state').textContent).token")
-    return run_js_async(page, f"""const r = await fetch('/api', {{method: 'POST', headers: {{'X-NTP-Token': {json.dumps(token)}}},
-      body: JSON.stringify({json.dumps(body)})}}); const a = await r.json(); return a.error || 'ok'""")
+def test_the_greeting_follows_the_hour_and_the_name(fg):
+    said = {hour: {fg.greeting("Dylan", hour) for _ in range(80)} for hour in range(24)}
+    assert "Good morning, Dylan" in said[5] and said[5] == said[8] == said[11]
+    assert "Good afternoon, Dylan" in said[12] and said[12] == said[17]
+    assert "Good evening, Dylan" in said[18] and said[18] == said[21]
+    assert "Working late, Dylan?" in said[22] and said[22] == said[23] == said[0] == said[4]
+    assert len({frozenset(texts) for texts in said.values()}) == 4  # morning, afternoon, evening, night
+    assert all(len(texts) > 1 and all("Dylan" in text for text in texts) for texts in said.values())
+    nameless = {fg.greeting("", hour) for hour in (2, 9, 14, 20) for _ in range(80)}
+    assert {"Working late?", "Good morning"} <= nameless and not [text for text in nameless if "," in text]
 
 
-def fill_dialog(page, name: str, url: str) -> None:
-    run_js(page, f"""(() => {{
-  document.getElementById('name').value = {json.dumps(name)};
-  const u = document.getElementById('url'); u.value = {json.dumps(url)}; u.dispatchEvent(new Event('input'));
-  document.getElementById('edit-form').requestSubmit(); return 1; }})()""")
+def test_the_first_name_comes_from_the_computer_account(fg, monkeypatch):
+    import pwd
+
+    class Entry:
+        pw_gecos = "Dylan Example,,,"
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: Entry)
+    assert fg.account_first_name() == "Dylan"
+    Entry.pw_gecos = ""
+    assert fg.account_first_name() == ""
+
+    def unknown(uid):
+        raise KeyError(uid)
+    monkeypatch.setattr(pwd, "getpwuid", unknown)
+    assert fg.account_first_name() == ""
 
 
-def test_new_tab_page_looks_like_chromes(fg, window, ntp, server):
-    for i, path in enumerate(("/page?a", "/page?b", "/page?c")):
-        for _ in range(3 - i):
-            window.history.add_visit(server.url(path), f"Site {path[-1]}")
+def test_new_tab_page_greets_and_shows_the_version(fg, window, ntp, monkeypatch):
+    """A greeting in the middle and the version in the bottom left corner: no shortcuts, no Google bar, no Customize
+    Chrome, and nothing that takes a click."""
     page = open_ntp(window)
     assert run_js(page, "document.title") == "New Tab" and window.windowTitle() == "Chrome 2"
     assert window.url_bar.text() == ""
-    assert run_js(page, "document.querySelector('#logo .wordmark').textContent") == "Chrome 2"  # no search box, no Add
-    assert run_js(page, "!document.getElementById('q') && !document.querySelector('#tiles .tile.add')")  # shortcut tile
-    assert run_js(page, "[...document.querySelectorAll('#ogb .link')].map((a) => a.textContent)") == ["Gmail", "Images"]
-    assert run_js(page, "document.getElementById('apps').title + '|' + document.getElementById('avatar').title") == \
-        "Google apps|Google Account"
-    assert run_js(page, "document.querySelector('#customize span').textContent") == "Customize Chrome"
-    assert style(page, ".tile", "width") == "112px" and style(page, ".tile-icon", "borderTopLeftRadius") == "50%"
-    assert tiles(page) == [["Site a", server.url("/page?a")], ["Site b", server.url("/page?b")],
-                           ["Site c", server.url("/page?c")]]  # My shortcuts: the most visited until edited
-    # dark (the default appearance): the browser theme's colours, the logo in Google's
-    assert style(page, "body", "backgroundColor") == rgb(fg._mix("#ffffff", fg.THEMES["dusk"][1], .045))
-    assert style(page, ".wordmark span", "color") == "rgb(66, 133, 244)"
-    # the Google apps menu
-    run_js(page, "document.getElementById('apps').click(); 1")
-    assert poll_js(page, "!document.getElementById('apps-menu').hidden")
-    names = run_js(page, "[...document.querySelectorAll('#apps-menu .app span')].map((s) => s.textContent)")
-    assert len(names) == 18 and {"Gmail", "Drive", "YouTube", "Maps", "Calendar"} <= set(names)
-    # light: white, with the coloured logo
-    window.settings.set("website_appearance", "light")
-    page = open_ntp(window)
-    assert style(page, "body", "backgroundColor") == "rgb(255, 255, 255)"
-    assert style(page, ".wordmark span:nth-child(2)", "color") == "rgb(234, 67, 53)"  # the red "h"
-    # another search engine: no Google bar
-    window.settings.set("search_engine", "DuckDuckGo")
-    page = open_ntp(window)
-    assert run_js(page, "document.querySelector('#logo .wordmark').textContent") == "Chrome 2"
-    assert run_js(page, "document.getElementById('ogb').hidden") is True
+    said = run_js(page, "document.querySelector('h1').textContent")
+    assert said in {phrase.format(name=", Dylan") for _start, phrases in fg.GREETINGS for phrase in phrases}
+    assert run_js(page, "document.querySelector('footer').textContent") == f"Chrome 2 {fg.APP_VERSION}"
+    left, below, size = run_js(page, "(r => [r.left, innerHeight - r.bottom, parseFloat(getComputedStyle("
+                                     "document.querySelector('footer')).fontSize)])"
+                                     "(document.querySelector('footer').getBoundingClientRect())")
+    assert left < 40 and below < 40 and size <= 12
+    middle = run_js(page, "(r => [(r.left + r.right) / 2 / innerWidth, (r.top + r.bottom) / 2 / innerHeight])"
+                          "(document.querySelector('h1').getBoundingClientRect())")
+    assert middle[0] == pytest.approx(0.5, abs=0.02) and 0.3 < middle[1] < 0.55
+    assert style(page, "body", "backgroundColor") == rgb(fg.P.TOOLBAR)  # the colour of the tab before the page paints
+    assert run_js(page, "document.body.children.length") == 2
+    assert run_js(page, "document.querySelectorAll('a, button, input, img, svg, script').length") == 0
+    # no name in Settings: the computer account's first name; none there: no name
+    window.settings.set("user_name", "")
+    monkeypatch.setattr(fg, "account_first_name", lambda: "Sam")
+    assert greeting_shown(window).rstrip("?").endswith(", Sam")
+    monkeypatch.setattr(fg, "account_first_name", lambda: "")
+    assert "," not in greeting_shown(window)
+    # a name is text
+    window.settings.set("user_name", "<img src=x onerror=\"document.title='pwned'\">")
+    assert "<img src=x" in greeting_shown(window)
+    spin(0.3)
+    assert run_js(window.current_tab().page, "document.title + document.images.length") == "New Tab0"
 
 
-def test_shortcut_favicons_come_from_the_browsers_cache(fg, window, ntp, server):
-    window.history.add_visit(server.url("/page?f"), "Icon site")
-    window.favicons.store_data_uri(server.url("/"), "data:image/png;base64," +
-                                   __import__("base64").b64encode(eb.tiny_png(32, (200, 30, 30))).decode())
-    page = open_ntp(window)
-    src = run_js(page, "document.querySelector('#tiles a.tile img').getAttribute('src')")
-    assert src.startswith("/favicon?host=127.0.0.1&t=")
-    assert poll_js(page, "document.querySelector('#tiles a.tile img').naturalWidth") == 32
-    # the same file without the page's token isn't served (nor to anyone else: see below)
-    size = "return (await (await fetch(%s)).arrayBuffer()).byteLength"
-    assert run_js_async(page, size % json.dumps(src)) > 0
-    assert run_js_async(page, size % json.dumps("/favicon?host=127.0.0.1&t=nope")) == 0
-
-
-def test_my_shortcuts_add_edit_remove_undo(fg, window, ntp):
-    page = open_ntp(window)
-    assert tiles(page) == []
-    settings = window.settings
-    # (the page has no Add shortcut tile any more: shortcuts come from its channel, or the most visited sites)
-    assert ntp_api(page, {"action": "add", "title": "Example", "url": "https://example.com"}) == "ok"
-    assert settings.get("ntp_shortcuts") == [{"title": "Example", "url": "https://example.com"}]
-    # a name is text, never markup
-    assert ntp_api(page, {"action": "add", "title": "<img src=x onerror=\"document.title='pwned'\">",
-                          "url": "http://127.0.0.1:9/second"}) == "ok"
-    page = open_ntp(window)
-    poll_js(page, "document.querySelectorAll('#tiles a.tile').length === 2")
-    # the same address as another shortcut, and things that aren't web addresses, are refused in the dialog
-    for url, error in (("http://127.0.0.1:9/second", "Shortcut already exists"), ("javascript:alert(1)", "Type a valid URL"),
-                       ("chrome-extension://abc/x.html", "Type a valid URL")):
-        run_js(page, "document.querySelector('#tiles a.tile .tile-action').click(); 1")
-        run_js(page, "document.getElementById('menu-edit').click(); 1")
-        fill_dialog(page, "Bad", url)
-        assert poll_js(page, "document.getElementById('url-error').textContent") == error
-        run_js(page, "document.getElementById('cancel').click(); 1")
-    assert settings.get("ntp_shortcuts")[0]["url"] == "https://example.com"
-    assert run_js(page, "document.querySelectorAll('#tiles .tile-title img').length") == 0
-    assert tiles(page)[1][0].startswith("<img src=x")
-    # Edit, from the tile's menu
-    run_js(page, "document.querySelector('#tiles a.tile .tile-action').click(); 1")
-    assert poll_js(page, "!document.getElementById('tile-menu').hidden")
-    run_js(page, "document.getElementById('menu-edit').click(); 1")
-    assert poll_js(page, "document.getElementById('edit-title').textContent") == "Edit shortcut"
-    assert run_js(page, "document.getElementById('name').value + '|' + document.getElementById('url').value") == \
-        "Example|https://example.com"
-    fill_dialog(page, "Example Org", "https://example.org/")
-    wait_until(lambda: settings.get("ntp_shortcuts")[0] == {"title": "Example Org", "url": "https://example.org/"})
-    # moving (what dragging a tile does), through the page's own channel
-    token = run_js(page, "JSON.parse(document.getElementById('state').textContent).token")
-    run_js_async(page, f"""const r = await fetch('/api', {{method: 'POST', headers: {{'X-NTP-Token': {json.dumps(token)}}},
-      body: JSON.stringify({{action: 'move', index: 1, to: 0}})}}); return (await r.json()).tiles.length""")
-    assert [s["url"] for s in settings.get("ntp_shortcuts")] == ["http://127.0.0.1:9/second", "https://example.org/"]
-    page = open_ntp(window)  # they stay
-    assert [t[1] for t in tiles(page)] == ["http://127.0.0.1:9/second", "https://example.org/"]
-    # Remove, then Undo
-    run_js(page, "document.querySelectorAll('#tiles a.tile .tile-action')[1].click(); 1")
-    run_js(page, "document.getElementById('menu-remove').click(); 1")
-    wait_until(lambda: len(settings.get("ntp_shortcuts")) == 1)
-    assert poll_js(page, "document.getElementById('toast-text').textContent") == "Shortcut removed"
-    run_js(page, "document.getElementById('toast-undo').click(); 1")
-    wait_until(lambda: len(settings.get("ntp_shortcuts")) == 2)
-    assert poll_js(page, "document.querySelectorAll('#tiles a.tile').length") == 2
-    assert run_js(page, "document.title") == "New Tab"
-
-
-def test_most_visited_sites_mode(fg, window, ntp, server):
-    urls = [server.url(f"/page?mv{i}") for i in range(10)]
-    for i, url in enumerate(urls):
-        for _ in range(12 - i):
-            window.history.add_visit(url, f"Visited {i}")
-    settings = window.settings
-    page = open_ntp(window)
-    run_js(page, "document.getElementById('customize').click(); 1")
-    assert poll_js(page, "document.getElementById('panel').classList.contains('open')")
-    run_js(page, "document.querySelector('input[name=mode][value=most_visited]').click(); 1")
-    wait_until(lambda: settings.get("ntp_shortcut_mode") == "most_visited")
-    poll_js(page, "!document.querySelector('#tiles .tile.add')")
-    assert [t[1] for t in tiles(page)] == urls[:fg.NTP_MAX_MOST_VISITED]  # Chrome's 8, most visited first
-    assert run_js(page, "getComputedStyle(document.getElementById('tiles')).gridTemplateColumns") == "112px " * 3 + "112px"
-    # removing one (the tile's X) hides it; Restore all brings it back
-    run_js(page, "document.querySelector('#tiles a.tile .tile-action').click(); 1")
-    wait_until(lambda: settings.get("ntp_hidden") == [urls[0]])
-    poll_js(page, f"document.querySelector('#tiles a.tile').getAttribute('href') === {json.dumps(urls[1])}")
-    assert [t[1] for t in tiles(page)] == urls[1:fg.NTP_MAX_MOST_VISITED + 1]
-    assert poll_js(page, "!document.getElementById('toast-restore').hidden")
-    run_js(page, "document.getElementById('toast-restore').click(); 1")
-    wait_until(lambda: settings.get("ntp_hidden") == [])
-    # hiding the shortcuts, and a colour theme
-    run_js(page, "document.getElementById('customize').click(); 1")
-    poll_js(page, "document.getElementById('panel').classList.contains('open')")
-    run_js(page, "document.getElementById('show').click(); 1")
-    wait_until(lambda: settings.get("ntp_show_shortcuts") is False)
-    assert poll_js(page, "document.getElementById('tiles').hidden")
-    run_js(page, "document.querySelector('.chip[data-theme=green]').click(); 1")
-    wait_until(lambda: settings.get("ntp_theme") == "green")
-    assert poll_js(page, "document.documentElement.dataset.logo") == "single"
-    themed = rgb(fg._mix("#ffffff", fg.THEMES["dusk"][1], .045))
-    assert style(page, "body", "backgroundColor") != themed
-    run_js(page, "document.querySelector('.chip[data-theme=\"\"]').click(); 1")
-    wait_until(lambda: settings.get("ntp_theme") == "")
-    assert poll_js(page, "getComputedStyle(document.body).backgroundColor") == themed
-
-
-# ── only the New Tab page can use its channel ──
-def spy(monkeypatch, ntp) -> dict:
-    calls = {"api": 0, "favicon": 0}
-    for name in calls:
-        real = getattr(ntp, name)
-
-        def counted(job, _real=real, _name=name):
-            calls[_name] += 1
-            return _real(job)
-        monkeypatch.setattr(ntp, name, counted)
-    return calls
-
-
+# ── only the browser shows the page: it has the owner's name ──
 REACH_NTP = """
-const out = {}, token = %s;
-for (const [name, url, init] of [["api", "foxglove://newtab/api", {method: "POST", headers: {"X-NTP-Token": token},
-                                   body: JSON.stringify({action: "add", title: "evil", url: "https://evil.example/"})}],
-                                 ["page", "foxglove://newtab/", {}], ["favicon", "foxglove://newtab/favicon?host=x&t=" + token, {}]]) {
-  try { const r = await fetch(url, init); out[name] = "read " + r.status + " " + (await r.text()).slice(0, 40); }
-  catch (e) { out[name] = "refused"; }
-}
+const out = {};
+try { const r = await fetch("foxglove://newtab/"); out.page = "read " + r.status + " " + (await r.text()).slice(0, 40); }
+catch (e) { out.page = "refused"; }
 out.xhr = await new Promise((done) => {
   const x = new XMLHttpRequest();
   try { x.open("GET", "foxglove://newtab/"); x.onload = () => done("read"); x.onerror = () => done("refused"); x.send(); }
@@ -310,71 +208,32 @@ out.xhr = await new Promise((done) => {
 return out;"""
 
 
-def test_web_pages_cant_use_the_new_tab_channel(fg, window, ntp, server, harness, monkeypatch):
-    calls = spy(monkeypatch, ntp)
-    page = open_ntp(window)
-    token = run_js(page, "JSON.parse(document.getElementById('state').textContent).token")
+def test_web_pages_cant_read_the_new_tab_page(fg, window, ntp, server, harness):
+    open_ntp(window)
     web = harness.fresh_page(server.page_url())
-    out = run_js_async(web, REACH_NTP % json.dumps(token))  # even with the page's token
-    assert out == {"api": "refused", "page": "refused", "favicon": "refused", "xhr": "refused"}, out
+    assert run_js_async(web, REACH_NTP) == {"page": "refused", "xhr": "refused"}
     run_js(web, "const f = document.createElement('iframe'); f.src = 'foxglove://newtab/'; document.body.append(f); 1")
     spin(1.0)
-    assert run_js(web, "(() => { try { return document.querySelector('iframe').contentDocument.getElementById('state') ? "
+    assert run_js(web, "(() => { try { return document.querySelector('iframe').contentDocument.querySelector('h1') ? "
                        "'read' : 'empty'; } catch (e) { return 'blocked'; } })()") in ("empty", "blocked")
-    assert calls == {"api": 0, "favicon": 0} and window.settings.get("ntp_shortcuts") == []
-    # the page itself: only with its token, and only POST
-    add = json.dumps(json.dumps({"action": "add", "title": "x", "url": "https://x.example/"}))
-    for init in (f"{{method: 'POST', headers: {{'X-NTP-Token': 'guess'}}, body: {add}}}", f"{{method: 'POST', body: {add}}}",
-                 f"{{headers: {{'X-NTP-Token': {json.dumps(token)}}}}}"):
-        assert run_js_async(page, f"return await (await fetch('/api', {init})).json()") == {"error": "Not allowed"}
-    assert calls["api"] == 3 and window.settings.get("ntp_shortcuts") == []
-
-
-class _Job:
-    def __init__(self, initiator: str, token: str = "", method: bytes = b"POST"):
-        self._initiator, self._token, self._method = initiator, token, method
-
-    def initiator(self):
-        return QUrl(self._initiator)
-
-    def requestHeaders(self):
-        return {b"X-NTP-Token": self._token.encode()} if self._token else {}
-
-    def requestMethod(self):
-        return self._method
-
-
-def test_only_the_new_tab_origin_with_its_token_is_trusted(fg, window, ntp):
-    assert ntp.trusted(_Job("foxglove://newtab", ntp.token))
-    for job in (_Job("https://evil.example", ntp.token), _Job("chrome-extension://abcdefghijklmnopabcdefghijklmnop", ntp.token),
-                _Job("foxglove://other", ntp.token), _Job("", ntp.token), _Job("foxglove://newtab", "x" + ntp.token),
-                _Job("foxglove://newtab")):
-        assert not ntp.trusted(job)
-        assert ntp.api(job) is None
-    assert ntp.api(_Job("foxglove://newtab", ntp.token, b"GET")) is None
 
 
 NTP_PROBE_CS = "document.documentElement.setAttribute('data-ntp-probe', location.href);\n"
 
 
-def test_extensions_cant_use_or_read_the_new_tab_page(fg, window, ntp, harness, tmp_path, monkeypatch):
-    calls = spy(monkeypatch, ntp)
+def test_extensions_cant_read_the_new_tab_page(fg, window, ntp, harness, tmp_path):
     ext = harness.install_ok(simple_ext(tmp_path / "x", "Snoop", {"cs.js": NTP_PROBE_CS},
                                         permissions=["storage", "scripting", "tabs"], host_permissions=["<all_urls>"],
                                         content_scripts=[{"matches": ["<all_urls>"], "js": ["cs.js"], "all_frames": True}]),
                              "Snoop")
     page = open_ntp(window)
     assert stays_absent(page, "data-ntp-probe", 2.5)  # no content script in it
-    token = run_js(page, "JSON.parse(document.getElementById('state').textContent).token")
     epage = ext_page(harness, ext)
-    out = run_js_async(epage, REACH_NTP % json.dumps(token))
-    assert out == {"api": "refused", "page": "refused", "favicon": "refused", "xhr": "refused"}, out
+    assert run_js_async(epage, REACH_NTP) == {"page": "refused", "xhr": "refused"}
     tab = window.current_tab()
     with pytest.raises(AssertionError, match="Cannot access contents"):
         run_js_async(epage, f"return await chrome.scripting.executeScript({{target: {{tabId: {tab.tab_id}}}, "
-                            "func: () => document.getElementById('state').textContent})")
-    assert calls == {"api": 0, "favicon": 0} and window.settings.get("ntp_shortcuts") == []
-    assert run_js(page, "document.querySelectorAll('#tiles a.tile').length") == 0
+                            "func: () => document.querySelector('h1').textContent})")
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
@@ -399,9 +258,9 @@ def test_privacy_screen_covers_windows_while_the_app_is_in_the_background(fg, wi
         assert [c for c in window.children() if isinstance(c, QWidget) and c.isVisible()][-1] is shield  # on top
         image = window.grab().toImage()
         center = QPoint(image.width() // 2, image.height() // 2)
-        assert image.pixelColor(5, image.height() - 5).name() == fg.PrivacyScreen.COLOR  # grey
+        assert image.pixelColor(5, image.height() - 5).name() == fg.PrivacyScreen.COLOR  # dark
         assert image.pixelColor(5, 5).name() == fg.PrivacyScreen.COLOR                    # over the tab strip too
-        assert image.pixelColor(center).name() == "#1a73e8"                                # the logo's blue centre
+        assert image.pixelColor(center).name() == "#f5f5f7"                                # the logo's light centre
         assert window.childAt(window.rect().center()) is not shield  # never takes a click
         window.resize(window.width() + 40, window.height() + 30)
         wait_until(lambda: shield.geometry() == window.rect(), 5, "the cover to follow the window's size")

@@ -23,7 +23,16 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   `SecretStore` (service "Chrome 2"). Passwords/card numbers are redacted from everything the agent sees.
 - Autofill/password manager (`Autofill*`, `SecretStore`, keyring package).
 - Tabs: pinned tabs and split view; `window.current_tab()` = focused side, `window.visible_tabs()`.
-- New Tab page (`NewTabPage`, Chrome look), privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
+- The look is one look, black and grey (`P`, `QSS`): the owner asked for no colour, sleek, with round corners and
+  motion. White is the accent (`P.ACCENT`), `P.FOCUS` the ring of the control with the keyboard; red and amber only
+  say that something is wrong. There are no colour themes and no theme picker: don't add colour back. `LOGO_SVG`
+  (Chrome's colours) is only the Dock icon; inside the window the logo is `LOGO_MONO_SVG`.
+- New Tab page (`newtab_html`, `NEWTAB_HTML`): a greeting for the hour with the owner's name (`greeting`,
+  `GREETINGS`) and the version in the bottom left corner. No script, no shortcuts, no Google bar, no Customize
+  Chrome: the owner asked for them to go. The name is the setting `user_name` (Settings > Appearance); empty, it is
+  the first name of the computer account (`account_first_name`). Never put the owner's name in the code.
+- Settings page (`SettingsPage`, `SETTINGS_HTML`, foxglove://settings): only that page with its token can call its API.
+- Privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
   applied at startup, changes restart the app), site settings + cookie manager (`CookieIndex`),
   Chrome identity for sites (`apply_browser_identity`).
 - VPN direct list (`vpn.bypass` in settings, sites that skip the proxy): Qt's application proxy has no exceptions, so
@@ -42,7 +51,7 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   Connection in the VPN panel shows the same answer. A 200 after a -111 there means the proxy is fine and the fault
   is in the browser (suspect the direct-list mode). With no saved login the question has none to send: its 407 says
   nothing, and the site gets the offer.
-- `Backdrop` (the theme glow behind the chrome) is still on purpose: animated, it repainted the whole chrome 25
+- `Backdrop` (the grey light behind the chrome) is still on purpose: animated, it repainted the whole chrome 25
   times a second (about 10% of a core at idle). Don't add always-on timers that repaint the chrome.
 - Full screen: a window in full screen leaves it before it closes (`closeEvent`, `FULLSCREEN_EXIT_MS`; the session's
   `fullscreen` key opens the next window in it again). A process that ended or restarted (`os.execv`) inside a macOS

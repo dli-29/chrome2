@@ -193,7 +193,7 @@ class P:
     BUTTON_PRESSED = "#3c3c40"
     TEXT = "#f5f5f7"
     TEXT_2 = "#b6b6bc"
-    TEXT_3 = "#7d7d84"
+    TEXT_3 = "#8a8a91"
     TEXT_DISABLED = "#55555b"
     LINE = "#050506"
     ALT_ROW = "#121213"
@@ -202,9 +202,9 @@ class P:
     INFO = "#1d1d1f"
     FOCUS = "#77777f"
     ACCENT = "#f5f5f7"
-    ACCENT_HOVER = "#ffffff"
+    ACCENT_HOVER = "#dcdce1"
     ACCENT_PRESSED = "#c8c8ce"
-    ACCENT_SOFT = "rgba(255, 255, 255, 0.10)"
+    ACCENT_SOFT = "rgba(255, 255, 255, 0.20)"
     ON_ACCENT = "#0b0b0c"
     DANGER = "#ff7a7a"
     WARNING = "#e8b25a"
@@ -414,7 +414,7 @@ QPushButton:disabled { background: %(disabled_bg)s; color: %(text_disabled)s; }
 QPushButton:default, QPushButton[primary="true"] { background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
 QPushButton:default:hover, QPushButton[primary="true"]:hover { background: %(accent_hover)s; }
 QPushButton:default:pressed, QPushButton[primary="true"]:pressed { background: %(accent_pressed)s; }
-QPushButton:default:focus, QPushButton[primary="true"]:focus { border-color: %(text)s; }
+QPushButton:default:focus, QPushButton[primary="true"]:focus { border: 2px solid %(focus)s; padding: 5px 15px; }
 QPushButton[danger="true"] { color: %(danger)s; }
 
 QCheckBox, QRadioButton { spacing: 8px; background: transparent; }
@@ -6755,12 +6755,15 @@ def greeting(name: str, hour: int) -> str:
 
 
 def account_first_name() -> str:
-    """The first name of the computer account's owner: the greeting uses it until Settings has a name."""
+    """The first name of the computer account's owner: the greeting uses it until Settings has a name. A Mac keeps the
+    full name there, and a school's or a company's Mac writes it "Last, First"; on other systems the name ends at the
+    first comma."""
     try:
         import pwd
-        words = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].split()
+        last, _comma, first = pwd.getpwuid(os.getuid()).pw_gecos.partition(",")
     except (ImportError, KeyError, AttributeError):
-        words = []
+        return ""
+    words = (first if sys.platform == "darwin" and first.strip() else last).replace(",", " ").split()
     return words[0] if words else ""
 
 
@@ -6872,14 +6875,21 @@ class InternalPages(QWebEngineUrlSchemeHandler):
         self.render_newtab, self.settings_page = newtab, settings_page
 
     def requestStarted(self, job: QWebEngineUrlRequestJob) -> None:
+        """Only the browser and these pages themselves get the pages (the browser's own load has no initiator). A local
+        HTML file could read both with fetch(): the owner's name, the home page, the download folder. It gets an empty
+        answer: after fail() its fetch() never ends. A character that UTF-8 does not have (an account name in another
+        encoding) becomes "?": it stopped the answer."""
         url = job.requestUrl()
         path = url.path() or "/"
+        if not job.initiator().isEmpty() and job.initiator().scheme() != "foxglove":
+            self._reply(job, b"text/plain", b"")
+            return
         if url.host() == "settings" and self.settings_page is not None:
             if path == "/api":
                 answer = self.settings_page.api(job)
                 self._reply(job, b"application/json", json.dumps(answer or {"error": "Not allowed"}).encode("utf-8"))
             elif path == "/":
-                self._reply(job, b"text/html", self.settings_page.render().encode("utf-8"))
+                self._reply(job, b"text/html", self.settings_page.render().encode("utf-8", "replace"))
             else:
                 job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
             return
@@ -6887,7 +6897,7 @@ class InternalPages(QWebEngineUrlSchemeHandler):
             job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
             return
         try:
-            body = self.render_newtab().encode("utf-8")
+            body = self.render_newtab().encode("utf-8", "replace")
         except Exception as exc:  # never leave the tab hanging
             log(f"New Tab page: {exc!r}")
             body = f"<!doctype html><title>New Tab</title><pre>{html.escape(str(exc))}</pre>".encode()
@@ -6925,7 +6935,7 @@ footer { position: fixed; left: 18px; bottom: 14px; font-size: 11px; letter-spac
   user-select: none; animation: rise 1.2s .3s var(--ease) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); filter: blur(8px); } }
 @keyframes bloom { from { opacity: 0; transform: scale(.9); } }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 @media (forced-colors: active) { h1 { color: CanvasText; background: none; } }
 </style></head>
 <body><h1>{{GREETING}}</h1><footer>{{APP}} {{VERSION}}</footer></body></html>"""
@@ -6971,6 +6981,7 @@ body::before { content: ""; position: fixed; inset: 0; pointer-events: none; ani
 
 main { padding: 36px 0 30vh; animation: rise .6s .08s var(--ease) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 section { margin: 0 0 40px; }
 h2 { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 0 0 10px 4px; }
 .group { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
@@ -7175,6 +7186,22 @@ class WebPage(QWebEnginePage):
         self.certificateError.connect(self._on_certificate_error)
         self.authenticationRequired.connect(self._on_authentication)
         self.proxyAuthenticationRequired.connect(lambda url, auth, host: self._on_authentication(url, auth, proxy=host))
+        self.urlChanged.connect(self._own_pages_as_drawn)
+
+    _as_drawn = False
+
+    def _own_pages_as_drawn(self, url: QUrl) -> None:
+        """Forced dark mode is for websites. With a light website appearance it also darkened the browser's own pages,
+        which are dark already: the greeting lost its light and a switch that was on looked off."""
+        own = url.scheme() == "foxglove"
+        if own == self._as_drawn:
+            return
+        self._as_drawn = own
+        forced = QWebEngineSettings.WebAttribute.ForceDarkMode
+        if own:
+            self.settings().setAttribute(forced, False)
+        else:
+            self.settings().resetAttribute(forced)
 
     def javaScriptConsoleMessage(self, level, message, line, source) -> None:  # keep the terminal quiet
         if message.startswith(AUTOFILL_POKE) and (autofill := Autofill.of(self.profile())) is not None \
@@ -8056,7 +8083,7 @@ class SuggestionDelegate(QStyledItemDelegate):
         rect = option.rect.adjusted(2, 1, -2, -1)
         if option.state & QStyle.StateFlag.State_Selected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(185, 163, 255, 60))
+            painter.setBrush(QColor(255, 255, 255, 40))
             painter.drawRoundedRect(QRectF(rect), 4, 4)
         elif option.state & QStyle.StateFlag.State_MouseOver:
             painter.setPen(Qt.PenStyle.NoPen)
@@ -8403,7 +8430,8 @@ class StatusBubble(QLabel):
 
 
 class LoadingBar(QWidget):
-    """A thin accent-coloured progress line under the toolbars."""
+    """A thin progress line under the toolbars. It lies on the page, so it is a middle grey: the accent's white did not
+    show on a white page."""
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -8428,8 +8456,8 @@ class LoadingBar(QWidget):
         self.shown += (clamp(max(self.progress, 8), 0, 100) - self.shown) * 0.33
         width = self.width() * self.shown / 100
         gradient = QLinearGradient(0, 0, max(1.0, width), 0)
-        gradient.setColorAt(0, QColor(P.TEXT_3))
-        gradient.setColorAt(1, QColor(P.TEXT))
+        gradient.setColorAt(0, QColor(P.TEXT_DISABLED))
+        gradient.setColorAt(1, QColor(P.TEXT_3))
         painter = QPainter(self)
         painter.fillRect(QRectF(0, 0, width, self.height()), gradient)
         sheen_x = (THROBBER.phase * 1.6 - 0.3) * max(width, 1)  # a light that runs along the line
@@ -8691,10 +8719,10 @@ class DropZone(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setOpacity(self.opacity)
-        accent = QColor(P.ACCENT)
-        fill = QColor(accent)
+        outline = QColor(P.FOCUS)
+        fill = QColor(outline)
         fill.setAlpha(46)
-        painter.setPen(QPen(accent, 2))
+        painter.setPen(QPen(outline, 2))
         painter.setBrush(fill)
         painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 14, 14)
         label = "Open in split view"
@@ -8705,7 +8733,7 @@ class DropZone(QWidget):
         box = QRectF(painter.fontMetrics().boundingRect(label)).adjusted(-14, -8, 14, 8)
         box.moveCenter(rect.center())
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(accent)
+        painter.setBrush(QColor(P.ACCENT))
         painter.drawRoundedRect(box, box.height() / 2, box.height() / 2)
         painter.setPen(QColor(P.ON_ACCENT))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
@@ -12718,7 +12746,7 @@ class AutofillDialog(QDialog):
         for index, (_key, title, icon_name) in enumerate(self.SECTIONS):
             button = QPushButton(icon(icon_name, P.TEXT_2), "  " + title)
             button.setCheckable(True)
-            button.setStyleSheet("QPushButton { text-align: left; padding: 8px 14px; background: transparent; }"
+            button.setStyleSheet(f"QPushButton {{ text-align: left; padding: 8px 14px; background: transparent; color: {P.TEXT}; }}"
                                  f"QPushButton:checked {{ background: {P.ACCENT_SOFT}; }}"
                                  "QPushButton:hover:!checked { background: rgba(251, 251, 254, 0.08); }")
             self.nav.addButton(button, index)
@@ -13141,7 +13169,7 @@ class BookmarksBar(QWidget):
 # The Anthropic SDK (and keyring, for the API key) are optional: everything else works without them, and the panel
 # says how to install them. Requests run on a worker thread; the browser tools run here, on the UI thread, and act
 # on the window's current tab with real (trusted) mouse and keyboard input.
-from PyQt6.QtGui import QImage, QInputMethodEvent, QKeyEvent  # (only the agent needs these)
+from PyQt6.QtGui import QImage, QInputMethodEvent, QKeyEvent, QTextCharFormat, QTextCursor, QTextDocument  # (only the agent needs these)
 from PyQt6.QtWidgets import QPlainTextEdit, QSpinBox
 
 AGENT_WORLD = PAGE_WORLD            # Claude's helpers, in autofill's isolated world: still out of the page's reach. Never
@@ -15369,7 +15397,7 @@ class AgentIndicator(QObject):
             edge = QWidget(tab)
             edge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             edge.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-            edge.setStyleSheet(f"background: {P.ACCENT};")
+            edge.setStyleSheet(f"background: {P.FOCUS};")
             self.widgets.append(edge)
         pill = QFrame(tab)
         pill.setObjectName("AgentPill")
@@ -15669,9 +15697,35 @@ class AgentPanel(QFrame):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         label.setText(text)
+        self._underline_links(label)
         label.setProperty("raw", text)
         self.column.insertWidget(self.column.count() - 1, label)
         return label
+
+    @staticmethod
+    def _underline_links(label: QLabel) -> None:
+        """Qt's Markdown gives a link the palette's Link colour and no line. That colour is the text's white, so the
+        line is what shows a link. The label makes its document when its size is asked for; a label of plain text has
+        none."""
+        label.sizeHint()
+        document = label.findChild(QTextDocument)
+        if document is None:
+            return
+        links, block = [], document.begin()
+        while block.isValid():
+            parts = block.begin()
+            while not parts.atEnd():
+                part = parts.fragment()
+                if part.charFormat().isAnchor():
+                    links.append((part.position(), part.length()))
+                parts += 1
+            block = block.next()
+        cursor, line = QTextCursor(document), QTextCharFormat()
+        line.setFontUnderline(True)
+        for start, length in links:
+            cursor.setPosition(start)
+            cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+            cursor.mergeCharFormat(line)
 
     def _open_link(self, link: str) -> None:
         url = QUrl(link)
@@ -15724,6 +15778,7 @@ class AgentPanel(QFrame):
             raw = label.property("raw") + text
             label.setProperty("raw", raw)
             label.setText(raw.strip())
+            self._underline_links(label)
             if kind == "text":
                 self.status.setText("Claude is writing…")
             return
@@ -17375,7 +17430,7 @@ class BrowserWindow(QMainWindow):
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(185, 163, 255, 70))
+        painter.setBrush(QColor(255, 255, 255, 44))
         painter.drawRoundedRect(QRectF(0, 1 * scale, 46 * scale, 18 * scale), 9 * scale, 9 * scale)
         painter.setPen(QColor(P.TEXT))
         painter.setFont(font)

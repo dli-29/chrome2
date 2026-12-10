@@ -26,7 +26,12 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - The look is one look, black and grey (`P`, `QSS`): the owner asked for no colour, sleek, with round corners and
   motion. White is the accent (`P.ACCENT`), `P.FOCUS` the ring of the control with the keyboard; red and amber only
   say that something is wrong. There are no colour themes and no theme picker: don't add colour back. `LOGO_SVG`
-  (Chrome's colours) is only the Dock icon; inside the window the logo is `LOGO_MONO_SVG`.
+  (Chrome's colours) is only the Dock icon; inside the window the logo is `LOGO_MONO_SVG`. A mark that lies on a web
+  page (the frame of a tab that Claude controls, the split view's drop zone, the loading line) is a middle grey
+  (`P.FOCUS`, `P.TEXT_3`): the accent's white does not show on a white page. With no hue, a state needs a second
+  sign: a selected row is twice as light as a hovered one (`P.ACCENT_SOFT`), a white button with the keyboard has a
+  grey ring, a link in Claude's answers has a line under it (`AgentPanel._underline_links`: Qt's Markdown gives
+  links only the palette's Link colour, which is the text's white).
 - New Tab page (`newtab_html`, `NEWTAB_HTML`): a greeting for the hour with the owner's name (`greeting`,
   `GREETINGS`) and the version in the bottom left corner. No script, no shortcuts, no Google bar, no Customize
   Chrome: the owner asked for them to go. The name is the setting `user_name` (Settings > Appearance); empty, it is
@@ -34,6 +39,13 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   `Settings.__init__` deletes the `ntp_*` keys of earlier versions at start: they held addresses (shortcuts, sites
   taken off the page), and Clear Browsing Data no longer reaches them.
 - Settings page (`SettingsPage`, `SETTINGS_HTML`, foxglove://settings): only that page with its token can call its API.
+- `InternalPages` gives both pages only to the browser's own load (no initiator) and to the pages themselves: an HTML
+  file from the disk could read them with `fetch()` (to Chromium both are local). It refuses with an empty answer:
+  after `job.fail()` the page's `fetch()` never ends. A page from `file://` can still read other files on the disk
+  (Qt's default; settings.json has the same data). `LocalContentCanAccessFileUrls` off stops that, but it also stops
+  the images, styles and scripts of a saved page (measured), so it stays on. Forced dark mode is off on these pages
+  (`WebPage._own_pages_as_drawn`, a page setting): with a light website appearance Chromium darkened them, and no
+  `color-scheme` declaration stops that.
 - Privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
   applied at startup, changes restart the app), site settings + cookie manager (`CookieIndex`),
   Chrome identity for sites (`apply_browser_identity`).

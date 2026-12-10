@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 
 import pytest
-from PyQt6.QtCore import Qt, QTimer, QUrl
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QPoint, QRect, Qt, QTimer, QUrl
+from PyQt6.QtGui import QColor, QFontMetrics, QImage, QPainter, QStandardItem, QStandardItemModel, QTextDocument
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QListWidget, QStyle, QStyleOptionViewItem, QVBoxLayout, QWidget
 
 from helpers import load, poll_js, run_js, run_js_async, spin, wait_until
 
@@ -139,6 +141,20 @@ class _Job:
         return self._method
 
 
+def test_a_local_file_cant_read_the_page(fg, window, settings_page, tmp_path, monkeypatch):
+    """(An HTML file from the disk, opened in the browser, read the page with fetch(): the name, the home page, the
+    download folder and the token.)"""
+    local = tmp_path / "local.html"
+    local.write_text("<!doctype html><title>local</title>")
+    page = window.current_tab().page
+    assert load(page, QUrl.fromLocalFile(str(local)).toString())
+    assert run_js_async(page, "return (await (await fetch('foxglove://settings/')).text()).length;") == 0
+    # the browser's own load gets it, also with an account name that UTF-8 can't hold (the page never came)
+    monkeypatch.setattr(fg, "account_first_name", lambda: "Ren\udce9")
+    tab = open_settings(window)
+    assert run_js(tab.page, "document.querySelector('[data-key=user_name]').placeholder") == "Ren?"
+
+
 def test_only_the_settings_origin_with_its_token_is_trusted(fg, window, settings_page):
     token = settings_page.token
     assert settings_page.trusted(_Job("foxglove://settings", token))
@@ -155,7 +171,41 @@ def spread(color: QColor) -> int:
     return max(color.red(), color.green(), color.blue()) - min(color.red(), color.green(), color.blue())
 
 
-def test_the_look_is_black_and_grey(fg, window):
+def contrast(a: str, b: str) -> float:
+    """The contrast of two colours, as WCAG counts it."""
+    def light(color: str) -> float:
+        c = QColor(color)
+        r, g, b = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in (c.redF(), c.greenF(), c.blueF()))
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    high, low = sorted((light(a), light(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def worst(image: QImage) -> int:
+    """The pixel of a screenshot that is farthest from grey."""
+    return max(spread(image.pixelColor(x, y)) for x in range(0, image.width(), 2) for y in range(0, image.height(), 2))
+
+
+def suggestion_row(fg, qapp, selected: bool) -> tuple[QImage, int]:
+    """A row of the address bar's suggestions, painted; and where its title ends."""
+    model, item = QStandardItemModel(), QStandardItem()
+    for role, value in ((fg.KIND_ROLE, "history"), (fg.TITLE_ROLE, "MMMMMMMM"), (fg.URL_ROLE, "https://mmmmmmmm.example/")):
+        item.setData(value, role)
+    model.appendRow(item)
+    image = QImage(600, 34, QImage.Format.Format_ARGB32)
+    image.fill(QColor(fg.P.PANEL))
+    option = QStyleOptionViewItem()
+    option.rect, option.fontMetrics = QRect(0, 0, 600, 34), QFontMetrics(qapp.font())
+    if selected:
+        option.state |= QStyle.StateFlag.State_Selected
+    painter = QPainter(image)
+    painter.setFont(qapp.font())
+    fg.SuggestionDelegate(None, lambda: "Google").paint(painter, option, model.index(0, 0))
+    painter.end()
+    return image, 40 + option.fontMetrics.horizontalAdvance("MMMMMMMM")
+
+
+def test_the_look_is_black_and_grey(fg, window, qapp):
     """(The owner asked for no colour: the themes, their glows and the lilac accent went. Red and amber stay for what
     is wrong.)"""
     greys = {name: QColor(value) for name, value in vars(fg.P).items()
@@ -173,6 +223,132 @@ def test_the_look_is_black_and_grey(fg, window):
     assert max(spread(chrome.pixelColor(x, y)) for x in range(chrome.width()) for y in range(chrome.height())) <= 12
     panel = window.agent_panel.grab().toImage()
     assert max(spread(panel.pixelColor(x, y)) for x in range(0, panel.width(), 2) for y in range(0, panel.height(), 2)) <= 12
+    # two painters kept the lilac: the zoom level in the address bar and the selected row of its suggestions
+    zoom = window._text_icon("110%").pixmap(46, 20).toImage()
+    assert max(spread(zoom.pixelColor(x, y)) for x in range(zoom.width()) for y in range(zoom.height())) <= 12
+    row, _title_end = suggestion_row(fg, qapp, True)
+    assert row.pixelColor(590, 17).lightness() > QColor(fg.P.PANEL).lightness() + 10  # the selected row shows
+    assert worst(row) <= 12
+    assert spread(QColor(fg.PrivacyScreen.COLOR)) <= 12
+    assert contrast(fg.P.TEXT_3, fg.P.PANEL) >= 4.5  # the small dim words in panels (4.38 with the first grey)
+    assert contrast(fg.P.ACCENT, fg.P.ACCENT_HOVER) >= 1.2  # a white button under the pointer (1.09 from white to whiter)
+
+
+def test_the_browsers_own_pages_are_grey(fg, window, settings_page):
+    """(The test of the look saw the tabs, the toolbar and Claude's panel, and no page.)"""
+    window.settings.set("user_name", "Robin")
+    window.show()
+    tab = window.current_tab()
+    assert load(tab.page, "foxglove://newtab/")
+    poll_js(tab.page, "!!document.querySelector('h1') && document.readyState === 'complete'")
+    spin(2.2)  # the greeting has come in
+    assert worst(window.grab().toImage()) <= 12
+    open_settings(window)
+    spin(1.0)
+    assert worst(window.grab().toImage()) <= 12
+
+
+def test_a_suggestions_address_is_dimmer_than_its_title(fg, qapp):
+    """(With the white accent the address had the colour of the title, and the two ran together.)"""
+    row, title_end = suggestion_row(fg, qapp, False)
+
+    def brightest(start: int, end: int) -> int:
+        return max(row.pixelColor(x, y).lightness() for x in range(start, end) for y in range(row.height()))
+    title, address = brightest(40, title_end), brightest(title_end + 24, 590)
+    assert address > 100 and title > address + 30
+
+
+def test_states_show_without_colour(fg, window, qapp):
+    """(Colour marked them before. A selected row had the grey of the row under the pointer, a white button with the
+    keyboard had a white ring, the password manager's current section had dark words on dark grey, and a link in
+    Claude's answer looked like the words round it.)"""
+    rows = QListWidget()
+    rows.addItems(["one", "two", "three"])
+    rows.resize(300, 140)
+    rows.show()
+    rows.setCurrentRow(0)
+    QTest.mouseMove(rows.viewport(), rows.visualItemRect(rows.item(1)).center())
+    spin(0.2)
+    shot = rows.viewport().grab().toImage()
+
+    def tone(row: int) -> int:
+        rect = rows.visualItemRect(rows.item(row))
+        return shot.pixelColor(rect.right() - 6, rect.center().y()).lightness()
+    assert tone(1) > tone(2) and tone(0) > tone(1) + 12
+    rows.close()
+
+    holder = QWidget()
+    column = QVBoxLayout(holder)
+    plain, primary = fg.make_button("Cancel"), fg.make_button("Apply", primary=True)
+    column.addWidget(plain)
+    column.addWidget(primary)
+    holder.show()
+    holder.activateWindow()
+    plain.setFocus()
+    spin(0.2)
+    before = primary.grab().toImage()
+    primary.setFocus()
+    spin(0.2)
+    after = primary.grab().toImage()
+    assert primary.hasFocus() and after != before
+    assert after.pixelColor(after.width() // 2, 0).lightness() < 190 < after.pixelColor(after.width() // 2, 6).lightness()
+    holder.close()
+
+    dialog = fg.AutofillDialog(window)
+    dialog.show()
+    spin(0.3)
+    current = dialog.nav.checkedButton()
+    section = dialog.grab(QRect(current.mapTo(dialog, QPoint(0, 0)), current.size())).toImage()
+    assert max(section.pixelColor(x, y).lightness() for x in range(section.width()) for y in range(section.height())) > 220
+    dialog.close()
+
+    def underlined(label) -> list[bool]:
+        marks, block = [], label.findChild(QTextDocument).begin()
+        while block.isValid():
+            parts = block.begin()
+            while not parts.atEnd():
+                if parts.fragment().charFormat().isAnchor():
+                    marks.append(parts.fragment().charFormat().fontUnderline())
+                parts += 1
+            block = block.next()
+        return marks
+    window.toggle_agent_panel(True)
+    panel = window.agent_panel
+    assert underlined(panel._entry("Text", "It is on [the Example page](https://example.com/) and in these words.")) == [True]
+    panel._on_transcript("text-start", "")
+    panel._on_transcript("text", "See [this")
+    panel._on_transcript("text", " page](https://example.com/) too.")
+    assert underlined(panel._open["text"]) == [True]
+
+
+def test_marks_on_a_page_show_on_white_and_on_black(fg, window, server):
+    """(The accent became white: the frame round a tab that Claude controls, the place where a dragged tab opens in
+    split view and the loading line did not show on a white page.)"""
+    def shows(color: QColor) -> bool:
+        return 80 <= color.lightness() <= 190 and spread(color) <= 12
+
+    window.resize(1000, 700)
+    window.show()
+    tab = window.current_tab()
+    server.add("/white", b"<!doctype html><title>white</title><body style='background: #fff'>", "text/html")
+    assert load(tab.page, server.url("/white"))
+    indicator = fg.AgentIndicator(lambda: None, window)
+    indicator.show_on(tab)
+    spin(0.3)
+    assert shows(tab.grab().toImage().pixelColor(1, tab.height() // 2))
+    indicator.clear()
+    zone = window.content.drop_zone
+    zone.aim("left")
+    spin(0.5)
+    edge = zone.now().toRect()
+    assert shows(zone.grab().toImage().pixelColor(edge.left() + 1, edge.center().y()))
+    zone.aim("")
+    line = window.content.loading_bar
+    line.set_progress(90, True)
+    fg.THROBBER.phase, line.shown = 0.0, 90.0  # the light that runs along the line is off it
+    drawn = line.grab().toImage()
+    assert shows(drawn.pixelColor(2, 0)) and shows(drawn.pixelColor(int(line.width() * 0.85), 0))
+    line.set_progress(100, False)
 
 
 def test_backdrop_glows_around_a_rounded_card(fg, window):

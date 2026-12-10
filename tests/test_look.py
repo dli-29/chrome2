@@ -2,20 +2,24 @@
 screen and the macOS app made by --install-app."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QPoint, QRect, QStandardPaths, Qt, QUrl
 from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtWebEngineCore import QWebEngineSettings
 from PyQt6.QtWidgets import QAbstractButton, QLabel, QWidget
 
 import extbuilder as eb
@@ -152,6 +156,14 @@ def test_the_greeting_follows_the_hour_and_the_name(fg):
     assert {"Working late?", "Good morning"} <= nameless and not [text for text in nameless if "," in text]
 
 
+def test_the_new_tab_page_greets_for_the_local_hour(fg, window, monkeypatch):
+    window.settings.set("user_name", "Robin")
+    for hour, start in ((9, 5), (14, 12), (20, 18), (23, 22), (3, 22)):
+        monkeypatch.setattr(fg.time, "localtime", lambda *_a, h=hour: time.struct_time((2026, 1, 1, h, 0, 0, 3, 1, -1)))
+        said = re.search(r"<h1>(.*?)</h1>", fg.newtab_html(window.settings)).group(1)
+        assert said in {phrase.format(name=", Robin") for phrase in dict(fg.GREETINGS)[start]}, (hour, said)
+
+
 def test_the_first_name_comes_from_the_computer_account(fg, monkeypatch):
     import pwd
 
@@ -161,6 +173,11 @@ def test_the_first_name_comes_from_the_computer_account(fg, monkeypatch):
     assert fg.account_first_name() == "Robin"
     Entry.pw_gecos = ""
     assert fg.account_first_name() == ""
+    # a Mac keeps the full name, and a school's or a company's Mac writes it "Last, First" (the greeting said "Example")
+    monkeypatch.setattr(fg.sys, "platform", "darwin")
+    for full in ("Robin Example", "Example, Robin", "Example, Robin, Jr.", "Robin,"):
+        Entry.pw_gecos = full
+        assert fg.account_first_name() == "Robin", full
 
     def unknown(uid):
         raise KeyError(uid)
@@ -187,17 +204,41 @@ def test_new_tab_page_greets_and_shows_the_version(fg, window, ntp, monkeypatch)
     assert style(page, "body", "backgroundColor") == rgb(fg.P.TOOLBAR)  # the colour of the tab before the page paints
     assert run_js(page, "document.body.children.length") == 2
     assert run_js(page, "document.querySelectorAll('a, button, input, img, svg, script').length") == 0
+    # Reduce Motion: also the light behind the greeting, which a rule for * alone does not reach
+    assert "(prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }" in fg.NEWTAB_HTML
     # no name in Settings: the computer account's first name; none there: no name
     window.settings.set("user_name", "")
     monkeypatch.setattr(fg, "account_first_name", lambda: "Sam")
     assert greeting_shown(window).rstrip("?").endswith(", Sam")
     monkeypatch.setattr(fg, "account_first_name", lambda: "")
     assert "," not in greeting_shown(window)
+    # an account name in an encoding that is not UTF-8 has a character that UTF-8 can't hold (the page did not come)
+    monkeypatch.setattr(fg, "account_first_name", lambda: "Ren\udce9")
+    assert ", Ren?" in greeting_shown(window)
     # a name is text
     window.settings.set("user_name", "<img src=x onerror=\"document.title='pwned'\">")
     assert "<img src=x" in greeting_shown(window)
     spin(0.3)
     assert run_js(window.current_tab().page, "document.title + document.images.length") == "New Tab0"
+
+
+def test_forced_dark_mode_leaves_the_new_tab_page_as_drawn(fg, window, ntp, harness, server):
+    """(Forced dark mode is for websites. With a light website appearance, which the tests have, Chromium also darkened
+    the browser's own dark pages: the gradient in the greeting's letters lost its light.)"""
+    forced = QWebEngineSettings.WebAttribute.ForceDarkMode
+    harness.profile.settings().setAttribute(forced, True)
+    window.show()
+    page = open_ntp(window)
+    assert not page.settings().testAttribute(forced)
+    spin(1.5)  # the greeting has come in
+    top, bottom = run_js(page, "(r => [r.top, r.bottom])(document.querySelector('h1').getBoundingClientRect())")
+    view = window.current_tab().view
+    image = view.grab().toImage()
+    scale = image.height() / view.height()
+    assert max(image.pixelColor(x, y).lightness() for x in range(0, image.width(), 3)
+               for y in range(int(top * scale), int(bottom * scale), 2)) > 220
+    assert load(page, server.page_url())
+    assert page.settings().testAttribute(forced)  # a website again
 
 
 # ── only the browser shows the page: it has the owner's name ──
@@ -221,6 +262,33 @@ def test_web_pages_cant_read_the_new_tab_page(fg, window, ntp, server, harness):
     spin(1.0)
     assert run_js(web, "(() => { try { return document.querySelector('iframe').contentDocument.querySelector('h1') ? "
                        "'read' : 'empty'; } catch (e) { return 'blocked'; } })()") in ("empty", "blocked")
+
+
+def test_local_files_cant_read_the_new_tab_page(fg, window, ntp, tmp_path):
+    """(An HTML file from the disk, opened in the browser, read the page with fetch(): to Chromium both are local.)"""
+    local = tmp_path / "local.html"
+    local.write_text("<!doctype html><title>local</title><a href='foxglove://newtab/'>x</a>")
+    page = window.current_tab().page
+    assert load(page, QUrl.fromLocalFile(str(local)).toString())
+    assert run_js_async(page, "return (await (await fetch('foxglove://newtab/')).text()).length;") == 0
+    run_js(page, "document.querySelector('a').click(); 1")
+    spin(1.0)
+    assert "Robin" not in run_js(page, "document.documentElement.textContent")
+    assert "Robin" in greeting_shown(window)  # the browser's own load gets the page
+
+
+def test_site_icons_are_kept_for_the_next_run(fg, qapp, tmp_path):
+    """(The old New Tab page's test was the only one that stored and read an icon; tabs, bookmarks and history still
+    use the cache.)"""
+    cache = fg.FaviconCache(tmp_path / "favicons")
+    assert cache.get("https://icons.example/a", fallback=False).isNull()
+    cache.store_data_uri("https://icons.example/a", "data:image/png;base64," +
+                         base64.b64encode(eb.tiny_png(32, (200, 30, 30))).decode())
+    assert (tmp_path / "favicons" / "icons.example.png").is_file()
+    again = fg.FaviconCache(tmp_path / "favicons")  # the next run reads the file, for any page of the site
+    assert again.get("https://icons.example/b", fallback=False).pixmap(32, 32).toImage().pixelColor(16, 16).name() == "#c81e1e"
+    cache.clear()
+    assert not list((tmp_path / "favicons").glob("*.png")) and cache.get("https://icons.example/a", fallback=False).isNull()
 
 
 NTP_PROBE_CS = "document.documentElement.setAttribute('data-ntp-probe', location.href);\n"

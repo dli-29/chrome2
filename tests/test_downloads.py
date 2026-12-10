@@ -341,8 +341,8 @@ def test_the_keyboard_goes_back_to_the_page_when_the_panel_goes(window, server, 
     keyboard to no widget, and the page got no key until a click."""
     window.settings.set("download_dir", str(tmp_path))
     tab = window.current_tab()
-    server.add("/page", b"<!doctype html><title>page</title><input autofocus>", "text/html")
-    assert load(tab.page, server.url("/page"))
+    server.add("/keyboard", b"<!doctype html><title>page</title><input autofocus>", "text/html")
+    assert load(tab.page, server.url("/keyboard"))
     download(window, server, "letter.txt")
     open_panel(window)
     window.show_downloads(toggle=True)

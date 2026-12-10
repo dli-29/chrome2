@@ -57,9 +57,9 @@ def test_the_page_changes_settings_and_the_window_follows(fg, window, settings_p
                      "s.dispatchEvent(new Event('change')); 1")
     wait_until(lambda: settings.get("search_engine") == "DuckDuckGo", 5, "the search engine")
     # the name for the New Tab page's greeting
-    run_js(tab.page, "const n = document.querySelector('[data-key=user_name]'); n.value = '  Dylan ';"
+    run_js(tab.page, "const n = document.querySelector('[data-key=user_name]'); n.value = '  Robin ';"
                      "n.dispatchEvent(new Event('change', {bubbles: true})); 1")
-    wait_until(lambda: settings.get("user_name") == "Dylan", 5, "the name")
+    wait_until(lambda: settings.get("user_name") == "Robin", 5, "the name")
     assert poll_js(tab.page, "document.querySelector('#saved.show').textContent") == "Name saved"
 
 

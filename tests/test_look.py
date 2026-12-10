@@ -111,7 +111,7 @@ def ntp(fg, window, harness):
     harness.profile.removeUrlSchemeHandler(harness.pages_handler)
     harness.profile.installUrlSchemeHandler(b"foxglove", fg.InternalPages(lambda: fg.newtab_html(window.settings),
                                                                          harness.profile))
-    window.settings.set("user_name", "Dylan")
+    window.settings.set("user_name", "Robin")
     window.resize(1280, 900)
 
 
@@ -136,13 +136,13 @@ def rgb(color: str) -> str:
 
 
 def test_the_greeting_follows_the_hour_and_the_name(fg):
-    said = {hour: {fg.greeting("Dylan", hour) for _ in range(80)} for hour in range(24)}
-    assert "Good morning, Dylan" in said[5] and said[5] == said[8] == said[11]
-    assert "Good afternoon, Dylan" in said[12] and said[12] == said[17]
-    assert "Good evening, Dylan" in said[18] and said[18] == said[21]
-    assert "Working late, Dylan?" in said[22] and said[22] == said[23] == said[0] == said[4]
+    said = {hour: {fg.greeting("Robin", hour) for _ in range(80)} for hour in range(24)}
+    assert "Good morning, Robin" in said[5] and said[5] == said[8] == said[11]
+    assert "Good afternoon, Robin" in said[12] and said[12] == said[17]
+    assert "Good evening, Robin" in said[18] and said[18] == said[21]
+    assert "Working late, Robin?" in said[22] and said[22] == said[23] == said[0] == said[4]
     assert len({frozenset(texts) for texts in said.values()}) == 4  # morning, afternoon, evening, night
-    assert all(len(texts) > 1 and all("Dylan" in text for text in texts) for texts in said.values())
+    assert all(len(texts) > 1 and all("Robin" in text for text in texts) for texts in said.values())
     nameless = {fg.greeting("", hour) for hour in (2, 9, 14, 20) for _ in range(80)}
     assert {"Working late?", "Good morning"} <= nameless and not [text for text in nameless if "," in text]
 
@@ -151,9 +151,9 @@ def test_the_first_name_comes_from_the_computer_account(fg, monkeypatch):
     import pwd
 
     class Entry:
-        pw_gecos = "Dylan Example,,,"
+        pw_gecos = "Robin Example,,,"
     monkeypatch.setattr(pwd, "getpwuid", lambda uid: Entry)
-    assert fg.account_first_name() == "Dylan"
+    assert fg.account_first_name() == "Robin"
     Entry.pw_gecos = ""
     assert fg.account_first_name() == ""
 
@@ -170,7 +170,7 @@ def test_new_tab_page_greets_and_shows_the_version(fg, window, ntp, monkeypatch)
     assert run_js(page, "document.title") == "New Tab" and window.windowTitle() == "Chrome 2"
     assert window.url_bar.text() == ""
     said = run_js(page, "document.querySelector('h1').textContent")
-    assert said in {phrase.format(name=", Dylan") for _start, phrases in fg.GREETINGS for phrase in phrases}
+    assert said in {phrase.format(name=", Robin") for _start, phrases in fg.GREETINGS for phrase in phrases}
     assert run_js(page, "document.querySelector('footer').textContent") == f"Chrome 2 {fg.APP_VERSION}"
     left, below, size = run_js(page, "(r => [r.left, innerHeight - r.bottom, parseFloat(getComputedStyle("
                                      "document.querySelector('footer')).fontSize)])"

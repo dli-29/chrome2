@@ -31,6 +31,8 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   `GREETINGS`) and the version in the bottom left corner. No script, no shortcuts, no Google bar, no Customize
   Chrome: the owner asked for them to go. The name is the setting `user_name` (Settings > Appearance); empty, it is
   the first name of the computer account (`account_first_name`). Never put the owner's name in the code.
+  `Settings.__init__` deletes the `ntp_*` keys of earlier versions at start: they held addresses (shortcuts, sites
+  taken off the page), and Clear Browsing Data no longer reaches them.
 - Settings page (`SettingsPage`, `SETTINGS_HTML`, foxglove://settings): only that page with its token can call its API.
 - Privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
   applied at startup, changes restart the app), site settings + cookie manager (`CookieIndex`),

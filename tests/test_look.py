@@ -65,12 +65,17 @@ def test_the_data_folder_and_extension_ids_dont_move(fg, harness, tmp_path):
     old = Path(os.environ["XDG_DATA_HOME"]) / "Foxglove" / "Profiles" / "renamed-profile"
     old.mkdir(parents=True, exist_ok=True)
     (old / "settings.json").write_text(json.dumps({"search_engine": "Bing", "website_appearance": "light", "ui_theme": "ember",
-                                                   "ntp_shortcuts": [{"title": "A", "url": "https://a.example/"}]}))
+                                                   "ntp_shortcuts": [{"title": "A", "url": "https://a.example/"}],
+                                                   "ntp_hidden": ["https://very-private.example/"]}))
     (old / "extensions.json").write_text(json.dumps({"abcdefghijklmnopabcdefghijklmnop": {"enabled": True}}))
     profile_dir = fg.set_application_names() / "Profiles" / "renamed-profile"
     settings = fg.Settings(profile_dir / "settings.json")
     assert settings.get("search_engine") == "Bing" and settings.get("privacy_screen") is True  # (new keys: defaults)
-    assert settings.get("user_name") == ""  # (keys of the colour themes and the shortcuts, now gone: no harm)
+    assert settings.get("user_name") == ""  # (a key of the colour themes, now gone: no harm)
+    # the addresses that the old New Tab page kept (its shortcuts, the sites taken off it) leave the file at once:
+    # no page shows them now, and clearing the history no longer reaches them
+    kept = json.loads((profile_dir / "settings.json").read_text())
+    assert kept == {"search_engine": "Bing", "website_appearance": "light", "ui_theme": "ember"}
     assert fg.read_json(profile_dir / "extensions.json", {}) == {"abcdefghijklmnopabcdefghijklmnop": {"enabled": True}}
     # an unpacked extension keeps the ID it was given as "Foxglove:<folder>" (and with it its data)
     src = simple_ext(tmp_path / "unpacked", "Same ID")

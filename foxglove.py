@@ -2141,10 +2141,18 @@ class Settings(QObject):
     }
 
     def __init__(self, path: Path):
+        """Keys that this version does not know stay in the file, except the ntp_* keys: the New Tab page of earlier
+        versions kept addresses there (shortcuts, sites taken off the page), no page shows them now, and Clear
+        Browsing Data no longer reaches them."""
         super().__init__()
         self.path = path
         data = read_json(path, {})
         self._data = data if isinstance(data, dict) else {}
+        retired = [key for key in self._data if key.startswith("ntp_")]
+        for key in retired:
+            del self._data[key]
+        if retired:
+            self.save()
 
     def get(self, key: str):
         default = self.DEFAULTS[key]

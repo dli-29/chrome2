@@ -23,7 +23,30 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   `SecretStore` (service "Chrome 2"). Passwords/card numbers are redacted from everything the agent sees.
 - Autofill/password manager (`Autofill*`, `SecretStore`, keyring package).
 - Tabs: pinned tabs and split view; `window.current_tab()` = focused side, `window.visible_tabs()`.
-- New Tab page (`NewTabPage`, Chrome look), privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
+- The look is one look, black and grey (`P`, `QSS`): the owner asked for no colour, sleek, with round corners and
+  motion. White is the accent (`P.ACCENT`), `P.FOCUS` the ring of the control with the keyboard; red and amber only
+  say that something is wrong. There are no colour themes and no theme picker: don't add colour back. `LOGO_SVG`
+  (Chrome's colours) is only the Dock icon; inside the window the logo is `LOGO_MONO_SVG`. A mark that lies on a web
+  page (the frame of a tab that Claude controls, the split view's drop zone, the loading line) is a middle grey
+  (`P.FOCUS`, `P.TEXT_3`): the accent's white does not show on a white page. With no hue, a state needs a second
+  sign: a selected row is twice as light as a hovered one (`P.ACCENT_SOFT`), a white button with the keyboard has a
+  grey ring, a link in Claude's answers has a line under it (`AgentPanel._underline_links`: Qt's Markdown gives
+  links only the palette's Link colour, which is the text's white).
+- New Tab page (`newtab_html`, `NEWTAB_HTML`): a greeting for the hour with the owner's name (`greeting`,
+  `GREETINGS`) and the version in the bottom left corner. No script, no shortcuts, no Google bar, no Customize
+  Chrome: the owner asked for them to go. The name is the setting `user_name` (Settings > Appearance); empty, it is
+  the first name of the computer account (`account_first_name`). Never put the owner's name in the code.
+  `Settings.__init__` deletes the `ntp_*` keys of earlier versions at start: they held addresses (shortcuts, sites
+  taken off the page), and Clear Browsing Data no longer reaches them.
+- Settings page (`SettingsPage`, `SETTINGS_HTML`, foxglove://settings): only that page with its token can call its API.
+- `InternalPages` gives both pages only to the browser's own load (no initiator) and to the pages themselves: an HTML
+  file from the disk could read them with `fetch()` (to Chromium both are local). It refuses with an empty answer:
+  after `job.fail()` the page's `fetch()` never ends. A page from `file://` can still read other files on the disk
+  (Qt's default; settings.json has the same data). `LocalContentCanAccessFileUrls` off stops that, but it also stops
+  the images, styles and scripts of a saved page (measured), so it stays on. Forced dark mode is off on these pages
+  (`WebPage._own_pages_as_drawn`, a page setting): with a light website appearance Chromium darkened them, and no
+  `color-scheme` declaration stops that.
+- Privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
   applied at startup, changes restart the app), site settings + cookie manager (`CookieIndex`),
   Chrome identity for sites (`apply_browser_identity`).
 - VPN direct list (`vpn.bypass` in settings, sites that skip the proxy): Qt's application proxy has no exceptions, so
@@ -42,17 +65,33 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   Connection in the VPN panel shows the same answer. A 200 after a -111 there means the proxy is fine and the fault
   is in the browser (suspect the direct-list mode). With no saved login the question has none to send: its 407 says
   nothing, and the site gets the offer.
-- `Backdrop` (the theme glow behind the chrome) is still on purpose: animated, it repainted the whole chrome 25
+- `Backdrop` (the grey light behind the chrome) is still on purpose: animated, it repainted the whole chrome 25
   times a second (about 10% of a core at idle). Don't add always-on timers that repaint the chrome.
 - Full screen: a window in full screen leaves it before it closes (`closeEvent`, `FULLSCREEN_EXIT_MS`; the session's
   `fullscreen` key opens the next window in it again). A process that ended or restarted (`os.execv`) inside a macOS
-  full-screen Space left a dead black Space in Mission Control. The fix is not yet confirmed on a real Mac.
+  full-screen Space left a dead black Space in Mission Control. The owner confirmed the fix on their Mac.
   A second request to close during that wait is ignored (`_leaving_fullscreen`), a pop-up window in full screen
   is waited for too, and the session takes the geometry from before the window left full screen.
   Ctrl+C and a closed terminal use `close_unasked()` (no download question, but full screen is left first);
   `close_now()` is only for the end of `main()`, when no event loop runs.
   `fullscreen_toolbar` (View > Always Show Toolbar in Full Screen) off: `_sync_toolbar` hides the chrome in full
   screen and `_watch_toolbar` shows it while the pointer is at the top edge.
+- Downloads (`DownloadsPanel`, `DownloadRow`, `DownloadItem`): the toolbar button is always there. The panel is a
+  pinned `Panel` inside the window, and it stays open until a press somewhere else (an application event filter, by
+  position, and only `spontaneous()` presses: Claude's clicks in a page come from `sendEvent`). It was a pop-up
+  window that went away by itself. A download opens it and leaves the keyboard where it is; the button and the menu
+  item give it the keyboard, and a pinned panel that holds the keyboard gives it to the page before it hides or
+  closes (`Panel.hand_back_focus`: a hidden panel gave it to the address bar, a disabled one to no widget). In
+  full screen with the toolbar hidden, the toolbar shows for as long as the panel is open. A finished row
+  drags out as a file (`_drag_out`, a `QDrag` with the file's URL): the panel hides during the drag, so the page
+  under it can take the drop. The drag starts when the pointer leaves the panel: started on the row, a click with a
+  small move dropped the file on the page under the hidden panel. `QDrag.exec` on a Mac reports a drop in another
+  app (Finder) as ignored (QTBUG-128279), so the panel comes back after it, as after a drop nowhere. The files of
+  the latest finished downloads (`RECENT_DOWNLOADS`) are kept in the setting `recent_downloads` for the next
+  session (a `DownloadItem` with no request), one item for each path; startup takes out files that are gone, Clear
+  List and cleared history empty it. A row added to a visible panel must be shown before `adjustSize()`: a layout
+  shows a new child later, and until then the child has no height. A short window gets the latest rows that fit
+  (`fill`).
 - `anthropic` and `keyring` are optional imports: the browser must still start without them.
 
 ## Running and testing (in this Linux sandbox)

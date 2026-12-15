@@ -2,9 +2,8 @@
 """
 Chrome 2 - a web browser written in Python (PyQt6 + Qt WebEngine / Chromium), formerly called Foxglove.
 
-  * Google Chrome's New Tab page (Google search, shortcuts or most visited sites, Customize Chrome) and logo,
-    in a dark toolbar look with a light-purple accent
-  * Privacy screen: windows fade to grey while Chrome 2 isn't the active app (Settings > Privacy)
+  * A black and grey look with Google Chrome's logo; the New Tab page greets you by name (Settings > Appearance)
+  * Privacy screen: windows go dark while Chrome 2 isn't the active app (Settings > Privacy)
   * Claude in a side panel (Ctrl+Shift+E): ask it to do things and it operates the browser for you - Opus by
     default, another model in the panel's picker (needs: python3 -m pip install anthropic, and an API key)
   * Pinned tabs and split view (two tabs side by side), from the tab's right-click menu
@@ -72,14 +71,14 @@ from urllib.parse import quote, quote_plus, unquote
 try:
     from PyQt6 import sip
     from PyQt6.QtCore import (
-        QBuffer, QByteArray, QCoreApplication, QDataStream, QDateTime, QEasingCurve, QEvent, QIODevice,
-        QItemSelectionModel, QLocale, QLockFile, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize,
-        QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal, qVersion,
+        QBuffer, QByteArray, QCoreApplication, QDataStream, QDateTime, QEasingCurve, QEvent, QFileInfo, QIODevice,
+        QItemSelectionModel, QLocale, QLockFile, QMimeData, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF,
+        QSize, QStandardPaths, Qt, QTimer, QUrl, QVariantAnimation, pyqtSignal, qVersion,
     )
     from PyQt6.QtGui import (
-        QAction, QColor, QCursor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QImage, QIntValidator,
-        QKeySequence, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRadialGradient,
-        QStandardItem, QStandardItemModel,
+        QAction, QColor, QCursor, QDesktopServices, QDrag, QFont, QFontDatabase, QGuiApplication, QIcon, QImage,
+        QIntValidator, QKeySequence, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPalette, QPen, QPixmap,
+        QRadialGradient, QStandardItem, QStandardItemModel,
     )
     from PyQt6.QtNetwork import (
         QAuthenticator, QNetworkAccessManager, QNetworkCookie, QNetworkProxy, QNetworkProxyFactory, QNetworkReply,
@@ -88,8 +87,8 @@ try:
     from PyQt6.QtPrintSupport import QPrintDialog, QPrinter
     from PyQt6.QtWidgets import (
         QAbstractButton, QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
-        QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
-        QMenu, QMenuBar, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter,
+        QFileDialog, QFileIconProvider, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+        QMainWindow, QMenu, QMenuBar, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSplitter,
         QGraphicsOpacityEffect, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionTab, QTabBar,
         QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
     )
@@ -109,7 +108,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.10.4"
+APP_VERSION = "1.11.2"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -122,6 +121,7 @@ TAB_MIN_WIDTH, TAB_MAX_WIDTH, TAB_HEIGHT = 80, 240, 40
 TAB_CLOSE_AREA = 32           # room for the close button on the right of each tab
 PINNED_TAB_WIDTH = 44         # a pinned tab: just its icon, like Chrome
 MAX_CLOSED_TABS = 25
+RECENT_DOWNLOADS = 8
 TAB_DISCARD_AFTER = 60 * 60   # Memory Saver: a background tab unused this long gives back its memory (s)...
 TAB_LIVE_LIMIT = 8            # ...once more background tabs than this are loaded (the least recently used first)
 ZOOM_LEVELS = (0.3, 0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.2, 1.33, 1.5, 1.7, 2.0, 2.4, 3.0, 4.0, 5.0)
@@ -178,91 +178,36 @@ _CAPTURE = {_PT.MediaAudioCapture, _PT.MediaVideoCapture, _PT.MediaAudioVideoCap
 #  Look & feel
 # ══════════════════════════════════════════════════════════════════════════════════════════
 class P:
-    """Ink-dark neutrals and an accent, both following the colour theme: apply_theme makes the neutrals tints of the
-    theme's base colour and sets the ACCENT_* names. (The values here are the default theme's.)"""
-    FRAME = "#121019"          # behind the chrome where the backdrop can't paint
-    TOOLBAR = "#1c1a24"        # dialogs and pop-up windows
-    TAB_SELECTED = "#2e2b3a"
-    FIELD = "#16141d"          # inputs
-    FIELD_FOCUS = "#24212e"
-    PANEL = "#1f1d28"          # menus and pop-up panels
-    PANEL_BORDER = "#3a3647"
-    BUTTON = "#2e2b3a"
-    BUTTON_HOVER = "#3a3647"
-    BUTTON_PRESSED = "#454054"
-    TEXT = "#f6f4fb"
-    TEXT_2 = "#cbc6d8"
-    TEXT_3 = "#8d879c"
-    TEXT_DISABLED = "#625d70"
-    LINE = "#0a090d"
-    ALT_ROW = "#1b1923"
-    DISABLED_BG = "#26232f"
-    BORDER = "#2c2937"
-    INFO = "#2d2840"           # an info bar: the panel tinted with the accent
-    ACCENT = "#b9a3ff"
-    ACCENT_HOVER = "#cbb9ff"
-    ACCENT_PRESSED = "#a58df7"
-    ACCENT_SOFT = "rgba(185, 163, 255, 0.24)"
-    ON_ACCENT = "#14121a"
-    DANGER = "#ff848b"
-    WARNING = "#ffbd4f"
-
-
-# Colour themes (foxglove://settings > Appearance): the backdrop's base, its three glows, and the accent
-THEMES = {
-    "dusk": ("Dusk", "#121019", ("#6d7cff", "#c86be0", "#ff8a5c"), "#b9a3ff"),
-    "aurora": ("Aurora", "#0c1413", ("#22c99a", "#3a8dff", "#9be15d"), "#7fe3c4"),
-    "ember": ("Ember", "#160f0d", ("#ff5a3c", "#ff9f43", "#ffd166"), "#ffb36b"),
-    "lagoon": ("Lagoon", "#0b1219", ("#22c1ee", "#3b6cff", "#7ef0d8"), "#7cc8ff"),
-    "orchid": ("Orchid", "#150f18", ("#ff6fb5", "#a46bff", "#ffb1d8"), "#f3a0e8"),
-    "graphite": ("Graphite", "#111113", ("#8a8a99", "#4d4d58", "#c9c9d6"), "#e4e4ea"),
-}
-DEFAULT_THEME = "dusk"
-HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
-
-
-def theme_of(settings) -> tuple[str, tuple[str, str, str], str]:
-    """(base, glows, accent) of the chosen theme; "custom" uses the user's own (checked) colours."""
-    key, custom = settings.get("ui_theme"), custom_colors(settings)
-    if key == "custom" and custom:
-        return THEMES[DEFAULT_THEME][1], tuple(custom[0]), custom[1]
-    _name, base, glows, accent = THEMES.get(key, THEMES[DEFAULT_THEME])
-    return base, glows, accent
-
-
-def custom_colors_ok(glow, accent) -> bool:
-    return (isinstance(glow, list) and len(glow) == 3 and all(isinstance(c, str) and HEX_COLOR.fullmatch(c) for c in glow)
-            and isinstance(accent, str) and bool(HEX_COLOR.fullmatch(accent)))
-
-
-def custom_colors(settings) -> tuple[list[str], str] | None:
-    """The user's own theme colours (glows, accent), if the saved ones are valid."""
-    custom = settings.get("ui_custom")
-    return (custom["glow"], custom["accent"]) if custom_colors_ok(custom.get("glow"), custom.get("accent")) else None
-
-
-def apply_theme(accent: str, base: str = THEMES[DEFAULT_THEME][1]) -> None:
-    """Sets the accent colours and the neutrals (the theme's base, lightened) and, once there is an app, restyles every
-    widget with them."""
-    def lift(amount: float) -> str:
-        return _mix("#ffffff", base, amount)
-    P.FRAME, P.FIELD, P.TOOLBAR, P.ALT_ROW, P.PANEL = QColor(base).name(), lift(.02), lift(.045), lift(.035), lift(.06)
-    P.FIELD_FOCUS, P.DISABLED_BG, P.BORDER = lift(.08), lift(.085), lift(.11)
-    P.TAB_SELECTED = P.BUTTON = lift(.12)
-    P.PANEL_BORDER = P.BUTTON_HOVER = lift(.18)
-    P.BUTTON_PRESSED = lift(.23)
-    P.LINE = _mix("#000000", base, .45)
-    P.INFO = _mix(accent, P.PANEL, .14)
-    color = QColor(accent)
-    P.ACCENT = color.name()
-    P.ACCENT_HOVER = _mix(accent, "#ffffff", .8)
-    P.ACCENT_PRESSED = _mix(accent, "#000000", .88)
-    P.ACCENT_SOFT = f"rgba({color.red()}, {color.green()}, {color.blue()}, 0.24)"
-    P.ON_ACCENT = "#14121a" if color.lightnessF() > .55 else "#ffffff"
-    app = QApplication.instance()
-    if isinstance(app, QApplication):
-        app.setStyleSheet(build_stylesheet())
-        apply_dark_palette(app)
+    """The one look: near-black neutrals with white as the accent. FRAME is behind the chrome, TOOLBAR is the colour
+    of dialogs and of a page before it paints, PANEL of menus and panels, FOCUS the ring of the control that has
+    the keyboard. Red and amber only say that something is wrong."""
+    FRAME = "#09090a"
+    TOOLBAR = "#131314"
+    TAB_SELECTED = "#262628"
+    FIELD = "#0e0e0f"
+    FIELD_FOCUS = "#1b1b1d"
+    PANEL = "#171718"
+    PANEL_BORDER = "#2c2c2f"
+    BUTTON = "#242426"
+    BUTTON_HOVER = "#303033"
+    BUTTON_PRESSED = "#3c3c40"
+    TEXT = "#f5f5f7"
+    TEXT_2 = "#b6b6bc"
+    TEXT_3 = "#8a8a91"
+    TEXT_DISABLED = "#55555b"
+    LINE = "#050506"
+    ALT_ROW = "#121213"
+    DISABLED_BG = "#1c1c1e"
+    BORDER = "#222224"
+    INFO = "#1d1d1f"
+    FOCUS = "#77777f"
+    ACCENT = "#f5f5f7"
+    ACCENT_HOVER = "#dcdce1"
+    ACCENT_PRESSED = "#c8c8ce"
+    ACCENT_SOFT = "rgba(255, 255, 255, 0.20)"
+    ON_ACCENT = "#0b0b0c"
+    DANGER = "#ff7a7a"
+    WARNING = "#e8b25a"
 
 
 # Icon shapes (24x24, stroked) - adapted from the MIT-licensed Feather icon set.
@@ -322,10 +267,15 @@ LOGO_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
 <circle cx="24" cy="24" r="12" fill="#fff"/>
 <circle cx="24" cy="24" r="9.5" fill="#1a73e8"/>
 </svg>"""
+LOGO_MONO_SVG = LOGO_SVG
+for _colour, _grey in (("#d93025", "#f0f0f3"), ("#ea4335", "#dcdce1"), ("#fcc934", "#a9a9b0"), ("#fbbc04", "#9a9aa1"),
+                       ("#1e8e3e", "#606067"), ("#34a853", "#6e6e75"), ("#fff", "#0b0b0c"), ("#1a73e8", "#f5f5f7")):
+    LOGO_MONO_SVG = LOGO_MONO_SVG.replace(_colour, _grey)
 
 
-def logo_image(size: int, margin: float = 0.0, background: str = "") -> "QImage":
-    """The logo rendered at *size* px (square), *margin* (a fraction of size) on each side, on *background* or clear."""
+def logo_image(size: int, margin: float = 0.0, background: str = "", svg: str = "") -> "QImage":
+    """The logo (*svg*, or the one in colour) rendered at *size* px (square), *margin* (a fraction of size) on each
+    side, on *background* or clear."""
     from PyQt6.QtGui import QImage
     from PyQt6.QtSvg import QSvgRenderer
     image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
@@ -333,7 +283,7 @@ def logo_image(size: int, margin: float = 0.0, background: str = "") -> "QImage"
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     inset = size * margin
-    QSvgRenderer(QByteArray(LOGO_SVG.encode("utf-8"))).render(painter, QRectF(inset, inset, size - 2 * inset,
+    QSvgRenderer(QByteArray((svg or LOGO_SVG).encode("utf-8"))).render(painter, QRectF(inset, inset, size - 2 * inset,
                                                                                size - 2 * inset))
     painter.end()
     return image
@@ -376,7 +326,7 @@ class IconFactory:
     def logo(self) -> QIcon:
         target = self.dir / "logo.svg"
         if not target.exists():
-            target.write_text(LOGO_SVG, encoding="utf-8")
+            target.write_text(LOGO_MONO_SVG, encoding="utf-8")
         return QIcon(target.as_posix())
 
     def app_icon(self) -> QIcon:
@@ -440,14 +390,14 @@ QToolButton#BookmarkItem { padding: 0 6px; color: %(text)s; }
 QLineEdit#UrlBar { background: rgba(255, 255, 255, 0.08); color: %(text)s; border: 2px solid transparent; border-radius: 11px;
     padding: 0 2px; selection-background-color: %(accent)s; selection-color: %(on_accent)s; font-size: 14px; }
 QLineEdit#UrlBar:hover { background: rgba(255, 255, 255, 0.12); }
-QLineEdit#UrlBar:focus { background: %(field_focus)s; border-color: %(accent)s; }
+QLineEdit#UrlBar:focus { background: %(field_focus)s; border-color: %(focus)s; }
 QListView#Suggestions { background: %(panel)s; border: 1px solid %(panel_border)s; border-radius: 10px; padding: 0; }
 
 /* Inputs */
 QLineEdit, QComboBox, QPlainTextEdit, QTextEdit, QSpinBox { background: %(field)s; color: %(text)s;
     border: 1px solid %(panel_border)s; border-radius: 7px; padding: 5px 8px;
     selection-background-color: %(accent)s; selection-color: %(on_accent)s; }
-QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus { border-color: %(accent)s; }
+QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus { border-color: %(focus)s; }
 QLineEdit:disabled, QComboBox:disabled { color: %(text_3)s; }
 QComboBox { padding-right: 26px; }
 QComboBox::drop-down { border: none; width: 24px; subcontrol-origin: padding; subcontrol-position: center right; }
@@ -459,19 +409,19 @@ QComboBox QAbstractItemView { background: %(panel)s; color: %(text)s; border: 1p
 QPushButton { background: %(button)s; color: %(text)s; border: 1px solid transparent; border-radius: 8px; padding: 6px 16px; min-width: 56px; }
 QPushButton:hover { background: %(button_hover)s; }
 QPushButton:pressed { background: %(button_pressed)s; }
-QPushButton:focus { border-color: %(accent)s; }
+QPushButton:focus { border-color: %(focus)s; }
 QPushButton:disabled { background: %(disabled_bg)s; color: %(text_disabled)s; }
 QPushButton:default, QPushButton[primary="true"] { background: %(accent)s; color: %(on_accent)s; font-weight: 600; }
 QPushButton:default:hover, QPushButton[primary="true"]:hover { background: %(accent_hover)s; }
 QPushButton:default:pressed, QPushButton[primary="true"]:pressed { background: %(accent_pressed)s; }
-QPushButton:default:focus, QPushButton[primary="true"]:focus { border-color: %(text)s; }
+QPushButton:default:focus, QPushButton[primary="true"]:focus { border: 2px solid %(focus)s; padding: 5px 15px; }
 QPushButton[danger="true"] { color: %(danger)s; }
 
 QCheckBox, QRadioButton { spacing: 8px; background: transparent; }
 QCheckBox::indicator, QRadioButton::indicator { width: 16px; height: 16px; background: %(field)s; border: 1px solid %(text_3)s; }
 QCheckBox::indicator { border-radius: 4px; }
 QRadioButton::indicator { border-radius: 9px; }
-QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: %(accent)s; }
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: %(focus)s; }
 QCheckBox::indicator:checked { background: %(accent)s; border-color: %(accent)s; image: url("%(check)s"); }
 QRadioButton::indicator:checked { background: %(on_accent)s; border: 5px solid %(accent)s; width: 8px; height: 8px; }
 
@@ -517,7 +467,7 @@ QSplitter::handle { background: transparent; }
 QSplitter::handle:vertical { height: 1px; }
 #SplitView { background: transparent; }
 #SplitPane { background: transparent; border: 2px solid transparent; border-radius: 10px; }
-#SplitPane[focused="true"] { border-color: %(accent)s; }
+#SplitPane[focused="true"] { border-color: %(focus)s; }
 #SplitPane[solo="true"] { border: none; border-radius: 0; }
 QSplitter#SplitViewSplitter::handle { background: transparent; }
 QSplitter#SplitViewSplitter::handle:hover, QSplitter#SplitViewSplitter::handle:pressed { background: %(accent_soft)s; }
@@ -529,9 +479,9 @@ QScrollArea > QWidget > QWidget { background: transparent; }
 #Panel[square="true"] { border-radius: 0; }
 #PanelSeparator { background: rgba(251, 251, 254, 0.12); }
 #InfoBar { background: %(info)s; border-bottom: 1px solid %(line)s; }
-#InfoBar[kind="warning"] { background: #4a3b28; }
+#InfoBar[kind="warning"] { background: #2b261c; }
 #FindBar { background: transparent; border: none; }
-#FindBar QLineEdit[notfound="true"] { background: #5c2730; border-color: %(danger)s; }
+#FindBar QLineEdit[notfound="true"] { background: #3a1f22; border-color: %(danger)s; }
 #StatusBubble { background: %(panel)s; color: %(text_2)s; border: 1px solid %(panel_border)s; border-radius: 4px; padding: 3px 8px; }
 #Toast { background: %(tab_selected)s; border: 1px solid %(panel_border)s; border-radius: 12px; }
 #Toast[error="true"] { border-color: %(danger)s; }
@@ -2174,6 +2124,7 @@ class Settings(QObject):
         "fullscreen_toolbar": True,
         "download_dir": "",
         "ask_download_location": False,
+        "recent_downloads": [],
         "website_appearance": "dark",
         "force_dark_pages": False,
         "offer_to_save_passwords": True,   # Autofill and passwords (Chrome's three switches)
@@ -2182,26 +2133,26 @@ class Settings(QObject):
         "site_zoom": {},
         "site_permissions": {},  # origin -> {permission type name: "allow"/"block"} for the ones Qt doesn't remember
         "vpn": {"mode": "off", "type": "socks5", "host": "", "port": 1080, "username": "", "password": ""},
-        # New Tab page (Chrome's): "My shortcuts" show the most visited sites until first edited, like Chrome's
-        "ntp_shortcut_mode": "custom",     # "custom" (My shortcuts) or "most_visited"
-        "ntp_show_shortcuts": True,
-        "ntp_shortcuts": [],               # [{"title", "url"}] once edited
-        "ntp_shortcuts_edited": False,
-        "ntp_hidden": [],                  # most visited pages removed from the page
-        "ntp_theme": "",                   # "" (default) or a NTP_COLORS key
+        "user_name": "",
         "privacy_screen": True,            # grey out the windows while Chrome 2 isn't the active app
         "memory_saver": True,              # discard background tabs left unused (BrowserWindow._sleep_tabs)
         "notes": "",                       # the notes panel's text
         "single_process": False,           # pages run inside Chrome 2's own process (see _on_crashed)
-        "ui_theme": DEFAULT_THEME,         # a THEMES key, or "custom" (ui_custom's colours)
-        "ui_custom": {"glow": list(THEMES[DEFAULT_THEME][2]), "accent": THEMES[DEFAULT_THEME][3]},
     }
 
     def __init__(self, path: Path):
+        """Keys that this version does not know stay in the file, except the ntp_* keys: the New Tab page of earlier
+        versions kept addresses there (shortcuts, sites taken off the page), no page shows them now, and Clear
+        Browsing Data no longer reaches them."""
         super().__init__()
         self.path = path
         data = read_json(path, {})
         self._data = data if isinstance(data, dict) else {}
+        retired = [key for key in self._data if key.startswith("ntp_")]
+        for key in retired:
+            del self._data[key]
+        if retired:
+            self.save()
 
     def get(self, key: str):
         default = self.DEFAULTS[key]
@@ -2641,23 +2592,6 @@ class HistoryStore:
         rows = self._run(f"SELECT url, title, last_visit, visit_count FROM places WHERE {where} "
                          "ORDER BY last_visit DESC LIMIT ?", tuple(params) + (limit,), fetch=True)
         return [(r[0], r[1], r[2], r[3]) for r in rows]
-
-    def top_sites(self, limit: int = 8, exclude=()) -> list[tuple[str, str]]:
-        """The New Tab page's most visited sites: web pages ranked as the address bar ranks them (visits, fading over
-        weeks), one per address (trailing "/" and #fragment aside), minus *exclude* (the ones removed from the page)."""
-        skip, found, seen = set(exclude), [], set()
-        rows = self._run("SELECT url, title FROM places WHERE url LIKE 'http%' "
-                         "ORDER BY visit_count * 1.0 / (1.0 + (? - last_visit) / 604800.0) DESC LIMIT ?",
-                         (time.time(), limit * 4 + len(skip)), fetch=True)
-        for url, title in rows:
-            key = url.split("#", 1)[0].rstrip("/")
-            if url in skip or key in seen or not url.startswith(("http://", "https://")):
-                continue
-            seen.add(key)
-            found.append((url, title))
-            if len(found) >= limit:
-                break
-        return found
 
     def delete(self, urls: list[str]) -> None:
         if self.db is None or not urls:
@@ -6803,291 +6737,70 @@ class NetRules:
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
-#  Internal pages (foxglove://newtab)
+#  Internal pages (foxglove://newtab, foxglove://settings)
 # ══════════════════════════════════════════════════════════════════════════════════════════
-NTP_MAX_SHORTCUTS, NTP_MAX_MOST_VISITED = 10, 8  # as in Chrome
-NTP_SHORTCUT_SCHEMES = ("http", "https", "ftp", "file")
-# Customize Chrome > Appearance: a theme is made from one of these colours (light and dark variants below)
-NTP_COLORS = (("blue", "Blue", "#1a73e8"), ("aqua", "Aqua", "#12a4af"), ("green", "Green", "#1e8e3e"),
-              ("viridian", "Viridian", "#0f7b6c"), ("citron", "Citron", "#a8a215"), ("orange", "Orange", "#e8710a"),
-              ("apricot", "Apricot", "#e8936b"), ("rose", "Rose", "#d96570"), ("pink", "Pink", "#d0518a"),
-              ("fuchsia", "Fuchsia", "#b146c2"), ("violet", "Violet", "#7b5bd6"), ("grey", "Grey", "#6e7681"))
-# Chrome's New Tab page colours (CSS variables), light and dark
-NTP_LIGHT = {
-    "bg": "#ffffff", "text": "#1f1f1f", "text-2": "#474747", "icon": "#5f6368", "logo": "#5f6368", "logo-text": "#1f1f1f",
-    "box-bg": "#ffffff", "box-hover": "#ffffff", "box-shadow": "0 1px 6px 0 rgba(32,33,36,.28)",
-    "box-shadow-hover": "0 1px 6px 0 rgba(32,33,36,.28), 0 0 0 1px rgba(32,33,36,.08)", "placeholder": "#5f6368",
-    "tile-bg": "#f1f3f4", "tile-hover": "rgba(31,31,31,.06)", "tile-text": "#1f1f1f",
-    "ogb-text": "#1f1f1f", "ogb-hover": "rgba(31,31,31,.08)", "avatar-bg": "#e3e3e3", "avatar-fg": "#5f6368",
-    "menu-bg": "#ffffff", "menu-hover": "rgba(31,31,31,.06)",
-    "menu-shadow": "0 1px 2px 0 rgba(60,64,67,.3), 0 2px 6px 2px rgba(60,64,67,.15)",
-    "apps-bg": "#e9eef6", "apps-card": "#ffffff", "dialog-bg": "#ffffff", "field-bg": "#f1f3f4", "error": "#b3261e",
-    "primary": "#0b57d0", "on-primary": "#ffffff", "outline": "#c7c7c7", "link": "#0b57d0",
-    "tonal": "#d3e3fd", "on-tonal": "#041e49", "toast-bg": "#303030", "toast-text": "#f2f2f2", "toast-link": "#a8c7fa",
-    "panel-bg": "#ffffff", "card-bg": "#f0f4f9", "divider": "#e3e3e3", "focus": "#0b57d0", "scrim": "rgba(0,0,0,.32)",
-}
-NTP_DARK = {
-    "bg": "#202124", "text": "#e8eaed", "text-2": "#bdc1c6", "icon": "#9aa0a6", "logo": "#ffffff", "logo-text": "#ffffff",
-    "box-bg": "#303134", "box-hover": "#3c4043", "box-shadow": "0 1px 6px 0 rgba(0,0,0,.28)",
-    "box-shadow-hover": "0 1px 6px 0 rgba(0,0,0,.28)", "placeholder": "#9aa0a6",
-    "tile-bg": "#303134", "tile-hover": "rgba(255,255,255,.1)", "tile-text": "#e8eaed",
-    "ogb-text": "#e8eaed", "ogb-hover": "rgba(255,255,255,.1)", "avatar-bg": "#3c4043", "avatar-fg": "#c4c7c5",
-    "menu-bg": "#303134", "menu-hover": "rgba(255,255,255,.08)",
-    "menu-shadow": "0 1px 2px 0 rgba(0,0,0,.3), 0 2px 6px 2px rgba(0,0,0,.15)",
-    "apps-bg": "#282a2c", "apps-card": "#1f1f1f", "dialog-bg": "#303134", "field-bg": "#202124", "error": "#f2b8b5",
-    "primary": "#a8c7fa", "on-primary": "#062e6f", "outline": "#5f6368", "link": "#a8c7fa",
-    "tonal": "#004a77", "on-tonal": "#c2e7ff", "toast-bg": "#e3e3e3", "toast-text": "#1f1f1f", "toast-link": "#0b57d0",
-    "panel-bg": "#292a2d", "card-bg": "#202124", "divider": "#3c4043", "focus": "#a8c7fa", "scrim": "rgba(0,0,0,.5)",
-}
+GREETINGS = (
+    (5, ("Good morning{name}", "Morning{name}", "Rise and shine{name}")),
+    (12, ("Good afternoon{name}", "Afternoon{name}", "Back at it{name}")),
+    (18, ("Good evening{name}", "Evening{name}", "Welcome back{name}")),
+    (22, ("Working late{name}?", "Still up{name}?", "Burning the midnight oil{name}?")),
+)
 
 
-class NtpError(Exception):
+def greeting(name: str, hour: int) -> str:
+    """A greeting for the hour of the day (0-23), with the name when there is one. GREETINGS gives the hour each part
+    of the day starts; the hours before the first one are still the night."""
+    phrases = next((p for start, p in reversed(GREETINGS) if hour >= start), GREETINGS[-1][1])
+    return secrets.choice(phrases).format(name=f", {name}" if name else "")
+
+
+def account_first_name() -> str:
+    """The first name of the computer account's owner: the greeting uses it until Settings has a name. A Mac keeps the
+    full name there, and a school's or a company's Mac writes it "Last, First"; on other systems the name ends at the
+    first comma."""
+    try:
+        import pwd
+        last, _comma, first = pwd.getpwuid(os.getuid()).pw_gecos.partition(",")
+    except (ImportError, KeyError, AttributeError):
+        return ""
+    words = (first if sys.platform == "darwin" and first.strip() else last).replace(",", " ").split()
+    return words[0] if words else ""
+
+
+def newtab_html(settings: Settings) -> str:
+    """foxglove://newtab: a greeting, and the version in the bottom left corner."""
+    name = settings.get("user_name") or account_first_name()
+    values = {"GREETING": html.escape(greeting(name, time.localtime().tm_hour)), "APP": html.escape(APP_NAME),
+              "VERSION": html.escape(APP_VERSION), "BG": P.TOOLBAR, "TEXT_3": P.TEXT_3}
+    return re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: values[m.group(1)], NEWTAB_HTML)
+
+
+class PageError(Exception):
     pass
 
 
-def _mix(a: str, b: str, amount: float) -> str:
-    """*amount* of colour *a*, the rest *b*."""
-    x, y = QColor(a), QColor(b)
-    return QColor(*(round(getattr(x, c)() * amount + getattr(y, c)() * (1 - amount))
-                    for c in ("red", "green", "blue"))).name()
-
-
-def ntp_theme_css(theme: str, base: str = "") -> str:
-    """The New Tab page's colours for a theme ("" = the browser's colour theme, its *base*, when dark): light, dark, and
-    following the system."""
-    light, dark = dict(NTP_LIGHT), dict(NTP_DARK)
-    if base and not theme:
-        def lift(amount: float) -> str:
-            return _mix("#ffffff", base, amount)
-        dark.update({"bg": lift(.045), "box-bg": lift(.1), "box-hover": lift(.14), "tile-bg": lift(.1), "apps-bg": lift(.07),
-                     "apps-card": lift(.03), "menu-bg": lift(.1), "dialog-bg": lift(.1), "field-bg": lift(.03),
-                     "panel-bg": lift(.08), "card-bg": lift(.045), "avatar-bg": lift(.14), "divider": lift(.14)})
-    seed = next((color for key, _name, color in NTP_COLORS if key == theme), None)
-    if seed:
-        light.update({"bg": _mix(seed, "#ffffff", .14), "tile-bg": _mix(seed, "#ffffff", .24),
-                      "logo": _mix(seed, "#000000", .62), "logo-text": _mix(seed, "#000000", .5),
-                      "tonal": _mix(seed, "#ffffff", .3), "on-tonal": _mix(seed, "#000000", .3),
-                      "primary": _mix(seed, "#000000", .75), "link": _mix(seed, "#000000", .75), "focus": seed,
-                      "card-bg": _mix(seed, "#ffffff", .1)})
-        dark.update({"bg": _mix(seed, "#1b1b1b", .2), "box-bg": _mix(seed, "#2a2a2a", .22),
-                     "box-hover": _mix(seed, "#363636", .25), "tile-bg": _mix(seed, "#2a2a2a", .3),
-                     "tonal": _mix(seed, "#000000", .45), "on-tonal": _mix(seed, "#ffffff", .3),
-                     "primary": _mix(seed, "#ffffff", .45), "on-primary": _mix(seed, "#000000", .25),
-                     "link": _mix(seed, "#ffffff", .45), "focus": _mix(seed, "#ffffff", .45),
-                     "panel-bg": _mix(seed, "#232323", .12), "card-bg": _mix(seed, "#1b1b1b", .18)})
-
-    def block(palette: dict) -> str:
-        return "".join(f"--{name}:{value};" for name, value in palette.items())
-    return (f":root{{{block(light)}}}:root[data-appearance=dark]{{{block(dark)}}}"
-            f"@media (prefers-color-scheme: dark){{:root[data-appearance=system]{{{block(dark)}}}}}")
-
-
-class NewTabPage(QObject):
-    """Google Chrome's New Tab page (foxglove://newtab), filled in for this profile: the search box, shortcuts ("My
-    shortcuts", or the most visited sites from history) and Customize Chrome. The page changes them through
-    foxglove://newtab/api - and only that page can: foxglove:// is a local scheme, so web pages and extensions can't
-    even load it, and the API also wants the request to come from the foxglove://newtab origin with the token this
-    browser run put into the page."""
-
-    HOST = "newtab"
-
-    def __init__(self, settings: Settings, history: HistoryStore, favicons: FaviconCache, parent: QObject | None = None):
-        super().__init__(parent)
-        self.settings, self.history, self.favicons = settings, history, favicons
-        self.token = secrets.token_urlsafe(24)
-
-    # ── what the page shows ──
-    def _hidden(self) -> list[str]:
-        return [u for u in self.settings.get("ntp_hidden") if isinstance(u, str)]
-
-    def most_visited(self, limit: int = NTP_MAX_MOST_VISITED) -> list[dict]:
-        return [{"title": title or display_url(QUrl(url)), "url": url}
-                for url, title in self.history.top_sites(limit, self._hidden())]
-
-    def shortcuts(self) -> list[dict]:
-        """My shortcuts: the most visited sites until the first change (as in Chrome), then the user's own list."""
-        if not self.settings.get("ntp_shortcuts_edited"):
-            return self.most_visited()
-        return [{"title": str(s.get("title") or ""), "url": s["url"]} for s in self.settings.get("ntp_shortcuts")
-                if isinstance(s, dict) and isinstance(s.get("url"), str)][:NTP_MAX_SHORTCUTS]
-
-    def _icon_url(self, url: str) -> str:
-        host = QUrl(url).host().lower()
-        if not host or not self.favicons._file(host).exists():
-            return ""
-        return f"/favicon?host={quote(host)}&t={self.token}"
-
-    def state(self) -> dict:
-        mode = self.settings.get("ntp_shortcut_mode")
-        mode = mode if mode in ("custom", "most_visited") else "custom"
-        theme = self.settings.get("ntp_theme")
-        theme = theme if any(theme == key for key, _n, _c in NTP_COLORS) else ""
-        tiles = self.shortcuts() if mode == "custom" else self.most_visited()
-        return {"mode": mode, "show": bool(self.settings.get("ntp_show_shortcuts")),
-                "max": NTP_MAX_SHORTCUTS if mode == "custom" else NTP_MAX_MOST_VISITED,
-                "tiles": [dict(t, icon=self._icon_url(t["url"])) for t in tiles],
-                "theme": theme, "theme_css": ntp_theme_css(theme, theme_of(self.settings)[0]), "hidden": len(self._hidden())}
-
-    def render(self) -> str:
-        engine = self.settings.get("search_engine")
-        google = engine == "Google"
-        appearance = self.settings.get("website_appearance")
-        state = dict(self.state(), token=self.token, engine=engine)
-        nonce = secrets.token_urlsafe(16)
-        colors = "".join(f'<button type="button" class="chip" data-theme="{key}" title="{name}" aria-label="{name}" '
-                         f'style="--chip:{color}"></button>' for key, name, color in NTP_COLORS)
-        values = {
-            "APPEARANCE": appearance if appearance in ("dark", "light", "system") else "dark",
-            "LOGO_MODE": "single" if state["theme"] else "color",
-            "THEME_CSS": state["theme_css"],
-            "OGB": "" if google else "hidden",
-            "LOGO": NTP_WORDMARK,
-            "APPS": "".join(f'<a class="app" href="{url}">{NTP_APP_ICONS[key]}<span>{name}</span></a>'
-                            for key, name, url in NTP_APPS),
-            "COLORS": colors,
-            "NONCE": nonce,
-            "STATE": json.dumps(state).replace("<", "\\u003c"),
-        }
-        return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], NEWTAB_HTML)
-
-    # ── the page's requests ──
-    def trusted(self, job: QWebEngineUrlRequestJob, token: str = "") -> bool:
-        """Only the page itself: its origin, and the token it was served with."""
-        initiator = job.initiator()
-        if initiator.scheme() != "foxglove" or initiator.host() != self.HOST:
-            return False
-        if not token:
-            headers = {bytes(k).decode("latin-1").lower(): bytes(v) for k, v in job.requestHeaders().items()}
-            token = headers.get("x-ntp-token", b"").decode("latin-1")
-        return hmac.compare_digest(token.encode("utf-8", "replace"), self.token.encode())
-
-    def favicon(self, job: QWebEngineUrlRequestJob) -> bytes | None:
-        query = dict(part.split("=", 1) for part in job.requestUrl().query().split("&") if "=" in part)
-        if not self.trusted(job, unquote(query.get("t", ""))):
-            return None
-        host = unquote(query.get("host", "")).lower()
-        try:
-            return self.favicons._file(host).read_bytes() if host else None
-        except OSError:
-            return None
-
-    def api(self, job: QWebEngineUrlRequestJob) -> dict | None:
-        """Answers a request from the page (None: refused); a change answers with the page's new state."""
-        if job.requestMethod() != b"POST" or not self.trusted(job):
-            return None
-        device = job.requestBody()
-        try:
-            if device is not None and not device.isOpen():
-                device.open(QIODevice.OpenModeFlag.ReadOnly)
-            request = json.loads(bytes(device.read(256 * 1024)).decode("utf-8")) if device is not None else None
-            if not isinstance(request, dict):
-                raise NtpError("Bad request")
-            return self._handle(request)
-        except NtpError as exc:
-            return {"error": str(exc)}
-        except (ValueError, UnicodeError):
-            return {"error": "Bad request"}
-
-    @staticmethod
-    def shortcut_url(text) -> str:
-        text = str(text or "").strip()
-        if not text:
-            raise NtpError("Type a URL")
-        if "://" not in text and not text.lower().startswith(("file:", "about:")):
-            text = "https://" + text
-        url = QUrl(text, QUrl.ParsingMode.StrictMode)
-        if (not url.isValid() or url.scheme().lower() not in NTP_SHORTCUT_SCHEMES or len(text) > 4096
-                or (url.scheme().lower() != "file" and not url.host())):
-            raise NtpError("Type a valid URL")
-        return url.toString()
-
-    def _item(self, raw, items: list[dict], skip: int = -1) -> dict:
-        raw = raw if isinstance(raw, dict) else {}
-        url = self.shortcut_url(raw.get("url"))
-        if any(i != skip and item["url"] == url for i, item in enumerate(items)):
-            raise NtpError("Shortcut already exists")
-        title = " ".join(str(raw.get("title") or "").split())[:200]
-        return {"title": title or display_url(QUrl(url)), "url": url}
-
-    @staticmethod
-    def _index(value, items: list) -> int:
-        if type(value) is not int or not 0 <= value < len(items):
-            raise NtpError("That shortcut is gone - reload the page")
-        return value
-
-    def _handle(self, request: dict) -> dict:
-        action, s = request.get("action"), self.settings
-        if action == "prefs":
-            if request.get("mode") in ("custom", "most_visited"):
-                s.set("ntp_shortcut_mode", request["mode"])
-            if isinstance(request.get("show"), bool):
-                s.set("ntp_show_shortcuts", request["show"])
-            if request.get("theme") == "" or any(request.get("theme") == key for key, _n, _c in NTP_COLORS):
-                s.set("ntp_theme", request["theme"])
-        elif action in ("add", "edit", "remove", "move", "set"):
-            items = [dict(t) for t in self.shortcuts()]
-            if action == "add":
-                if len(items) >= NTP_MAX_SHORTCUTS:
-                    raise NtpError(f"You can have up to {NTP_MAX_SHORTCUTS} shortcuts")
-                items.append(self._item(request, items))
-            elif action == "edit":
-                index = self._index(request.get("index"), items)
-                items[index] = self._item(request, items, skip=index)
-            elif action == "remove":
-                del items[self._index(request.get("index"), items)]
-            elif action == "move":
-                item = items.pop(self._index(request.get("index"), items))
-                to = request.get("to") if type(request.get("to")) is int else len(items)
-                items.insert(clamp(to, 0, len(items)), item)
-            else:  # "set": undoing a change puts the list back
-                raw = request.get("items") if isinstance(request.get("items"), list) else []
-                items = []
-                for entry in raw[:NTP_MAX_SHORTCUTS]:
-                    items.append(self._item(entry, items))
-            s.set("ntp_shortcuts", items)
-            s.set("ntp_shortcuts_edited", True)
-        elif action in ("hide", "unhide"):
-            url, hidden = str(request.get("url") or ""), self._hidden()
-            if action == "hide" and url and url not in hidden:
-                s.set("ntp_hidden", (hidden + [url])[-500:])
-            elif action == "unhide" and url in hidden:
-                s.set("ntp_hidden", [u for u in hidden if u != url])
-        elif action == "unhide_all":
-            s.set("ntp_hidden", [])
-        elif action == "restore_defaults":  # My shortcuts back to the most visited sites (Chrome's toast button)
-            s.set("ntp_shortcuts", [])
-            s.set("ntp_shortcuts_edited", False)
-        elif action != "state":
-            raise NtpError("Unknown request")
-        return self.state()
-
-
-class SettingsPage(NewTabPage):
+class SettingsPage(QObject):
     """foxglove://settings (shown as chrome://settings): the browser's settings as a page. It changes settings through
-    foxglove://settings/api, trusted like the New Tab page's (its own origin, and this run's token). The window follows
-    the settings it shows (BrowserWindow._on_setting_changed); *command* asks it to open one of its dialogs."""
+    foxglove://settings/api - and only that page can: foxglove:// is a local scheme, so web pages and extensions can't
+    even load it, and the API also wants the request to come from the foxglove://settings origin with the token this
+    browser run put into the page. The window follows the settings it shows (BrowserWindow._on_setting_changed);
+    *command* asks it to open one of its dialogs."""
 
     HOST = "settings"
     command = pyqtSignal(str)
     SWITCHES = ("restore_session", "force_dark_pages", "show_bookmarks_bar", "memory_saver", "ask_download_location",
                 "privacy_screen")
+    TEXTS = {"homepage": 4096, "user_name": 60}
     COMMANDS = ("download_folder", "vpn", "passwords", "payments", "addresses", "site_settings", "clear_data")
 
     def __init__(self, settings: Settings, vpn_label: str = "", parent: QObject | None = None):
-        QObject.__init__(self, parent)
+        super().__init__(parent)
         self.settings, self.vpn_label = settings, vpn_label
         self.token = secrets.token_urlsafe(24)
 
     def state(self) -> dict:
         s = self.settings
-        base, glows, accent = theme_of(s)
-        custom = custom_colors(s) or (list(THEMES[DEFAULT_THEME][2]), THEMES[DEFAULT_THEME][3])
-        return {"values": {key: s.get(key) for key in (*self.SWITCHES, "homepage", "search_engine", "website_appearance")},
-                "ui_theme": s.get("ui_theme") if s.get("ui_theme") == "custom" or s.get("ui_theme") in THEMES else DEFAULT_THEME,
-                "theme": {"base": base, "glow": list(glows), "accent": accent},
-                "custom": {"glow": list(custom[0]), "accent": custom[1]},
-                "themes": [{"key": key, "name": name, "base": b, "glow": list(g), "accent": a}
-                           for key, (name, b, g, a) in THEMES.items()],
+        return {"values": {key: s.get(key) for key in (*self.SWITCHES, *self.TEXTS, "search_engine", "website_appearance")},
                 "engines": list(SEARCH_ENGINES), "download_dir": SettingsPage.short_path(s.downloads_dir()),
                 "vpn": self.vpn_label or "Off"}
 
@@ -7099,74 +6812,92 @@ class SettingsPage(NewTabPage):
         return text if len(text) <= 46 else text[:20] + "…" + text[-25:]
 
     def render(self) -> str:
-        values = {"NONCE": secrets.token_urlsafe(16), "LOGO": LOGO_SVG, "APP": html.escape(APP_NAME),
-                  "VERSION": html.escape(APP_VERSION),
+        values = {"NONCE": secrets.token_urlsafe(16), "LOGO": LOGO_MONO_SVG, "APP": html.escape(APP_NAME),
+                  "VERSION": html.escape(APP_VERSION), "BG": P.TOOLBAR,
+                  "NAME": html.escape(account_first_name() or "Your name"),
                   "ENGINE": html.escape(f"Qt {qVersion()} · Chromium {qWebEngineChromiumVersion()} · "
                                         f"Python {sys.version.split()[0]}"),
                   "STATE": json.dumps(dict(self.state(), token=self.token)).replace("<", "\\u003c")}
         return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], SETTINGS_HTML)
+
+    def trusted(self, job: QWebEngineUrlRequestJob) -> bool:
+        """Only the page itself: its origin, and the token it was served with."""
+        initiator = job.initiator()
+        if initiator.scheme() != "foxglove" or initiator.host() != self.HOST:
+            return False
+        headers = {bytes(k).decode("latin-1").lower(): bytes(v) for k, v in job.requestHeaders().items()}
+        token = headers.get("x-ntp-token", b"").decode("latin-1")
+        return hmac.compare_digest(token.encode("utf-8", "replace"), self.token.encode())
+
+    def api(self, job: QWebEngineUrlRequestJob) -> dict | None:
+        """Answers a request from the page (None: refused); a change answers with the page's new state."""
+        if job.requestMethod() != b"POST" or not self.trusted(job):
+            return None
+        device = job.requestBody()
+        try:
+            if device is not None and not device.isOpen():
+                device.open(QIODevice.OpenModeFlag.ReadOnly)
+            request = json.loads(bytes(device.read(256 * 1024)).decode("utf-8")) if device is not None else None
+            if not isinstance(request, dict):
+                raise PageError("Bad request")
+            return self._handle(request)
+        except PageError as exc:
+            return {"error": str(exc)}
+        except (ValueError, UnicodeError):
+            return {"error": "Bad request"}
 
     def _handle(self, request: dict) -> dict:
         action, key, value, s = request.get("action"), request.get("key"), request.get("value"), self.settings
         if action == "set":
             if key in self.SWITCHES and isinstance(value, bool):
                 s.set(key, value)
-            elif key == "homepage" and isinstance(value, str) and len(value) <= 4096:
+            elif isinstance(key, str) and isinstance(value, str) and len(value) <= self.TEXTS.get(key, -1):
                 s.set(key, value.strip())
             elif isinstance(value, str) and (key == "search_engine" and value in SEARCH_ENGINES
-                  or key == "website_appearance" and value in ("dark", "light", "system")
-                  or key == "ui_theme" and (value in THEMES or value == "custom")):
+                  or key == "website_appearance" and value in ("dark", "light", "system")):
                 s.set(key, value)
-            elif key == "ui_custom" and isinstance(value, dict) and custom_colors_ok(value.get("glow"), value.get("accent")):
-                s.set(key, {"glow": [c.lower() for c in value["glow"]], "accent": value["accent"].lower()})
             else:
-                raise NtpError("Unknown setting")
+                raise PageError("Unknown setting")
         elif action == "command" and request.get("name") in self.COMMANDS:
             name = request["name"]
             QTimer.singleShot(0, lambda: self.command.emit(name))  # (a dialog can't open inside the request)
         elif action != "state":
-            raise NtpError("Unknown request")
+            raise PageError("Unknown request")
         return self.state()
 
 
 class InternalPages(QWebEngineUrlSchemeHandler):
-    """foxglove://newtab: the New Tab page, its favicons (/favicon) and its API (/api); foxglove://settings and its API."""
+    """foxglove://newtab (the New Tab page) and foxglove://settings with its API (/api)."""
 
     def __init__(self, newtab, parent: QObject | None = None, settings_page: "SettingsPage | None" = None):
-        """*newtab*: a NewTabPage, or a function returning the page's HTML (tests)."""
+        """*newtab*: a function that returns the New Tab page's HTML."""
         super().__init__(parent)
-        self.ntp = newtab if isinstance(newtab, NewTabPage) else None
-        self.render_newtab = newtab.render if self.ntp is not None else newtab
-        self.settings_page = settings_page
+        self.render_newtab, self.settings_page = newtab, settings_page
 
     def requestStarted(self, job: QWebEngineUrlRequestJob) -> None:
+        """Only the browser and these pages themselves get the pages (the browser's own load has no initiator). A local
+        HTML file could read both with fetch(): the owner's name, the home page, the download folder. It gets an empty
+        answer: after fail() its fetch() never ends. A character that UTF-8 does not have (an account name in another
+        encoding) becomes "?": it stopped the answer."""
         url = job.requestUrl()
         path = url.path() or "/"
+        if not job.initiator().isEmpty() and job.initiator().scheme() != "foxglove":
+            self._reply(job, b"text/plain", b"")
+            return
         if url.host() == "settings" and self.settings_page is not None:
             if path == "/api":
                 answer = self.settings_page.api(job)
                 self._reply(job, b"application/json", json.dumps(answer or {"error": "Not allowed"}).encode("utf-8"))
             elif path == "/":
-                self._reply(job, b"text/html", self.settings_page.render().encode("utf-8"))
+                self._reply(job, b"text/html", self.settings_page.render().encode("utf-8", "replace"))
             else:
                 job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
             return
-        if url.host() != "newtab":
-            job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
-            return
-        # (refused with an empty or error answer: a failed job leaves the page's fetch() waiting for ever)
-        if path == "/favicon" and self.ntp is not None:
-            self._reply(job, b"image/png", self.ntp.favicon(job) or b"")
-            return
-        if path == "/api" and self.ntp is not None:
-            answer = self.ntp.api(job)
-            self._reply(job, b"application/json", json.dumps(answer or {"error": "Not allowed"}).encode("utf-8"))
-            return
-        if path != "/":
+        if url.host() != "newtab" or path != "/":
             job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
             return
         try:
-            body = self.render_newtab().encode("utf-8")
+            body = self.render_newtab().encode("utf-8", "replace")
         except Exception as exc:  # never leave the tab hanging
             log(f"New Tab page: {exc!r}")
             body = f"<!doctype html><title>New Tab</title><pre>{html.escape(str(exc))}</pre>".encode()
@@ -7185,402 +6916,29 @@ class InternalPages(QWebEngineUrlSchemeHandler):
         job.reply(mime, buffer)
 
 
-# The Google logo (Chrome shows it in colour, or in one colour in dark mode and with a colour theme)
-# "Chrome 2" in the Google logo's letter colours and a typeface close to its own
-NTP_WORDMARK = ('<div class="wordmark" role="img" aria-label="Chrome 2">' + "".join(
-    f'<span class="{c}">{ch}</span>' for ch, c in zip("Chrome 2", ("b", "r", "y", "b", "g", "r", "b", "b"))) + "</div>")
-_G_ICON = ('<path fill="#4285F4" d="M45.12 24.5c0-1.56-.14-3.06-.4-4.5H24v8.51h11.84c-.51 2.75-2.06 5.08-4.39 6.64v5.52h7.11'
-           'c4.16-3.83 6.56-9.47 6.56-16.17z"/><path fill="#34A853" d="M24 46c5.94 0 10.92-1.97 14.56-5.33l-7.11-5.52c-1.97 '
-           '1.32-4.49 2.1-7.45 2.1-5.73 0-10.58-3.87-12.31-9.07H4.34v5.7C7.96 41.07 15.4 46 24 46z"/><path fill="#FBBC05" '
-           'd="M11.69 28.18C11.25 26.86 11 25.45 11 24s.25-2.86.69-4.18v-5.7H4.34C2.85 17.09 2 20.45 2 24c0 3.55.85 6.91 '
-           '2.34 9.88l7.35-5.7z"/><path fill="#EA4335" d="M24 10.75c3.23 0 6.13 1.11 8.41 3.29l6.31-6.31C34.91 4.18 29.93 2 '
-           '24 2 15.4 2 7.96 6.93 4.34 14.12l7.35 5.7c1.73-5.2 6.58-9.07 12.31-9.07z"/>')
-_PAGE = 'M12 4h17l9 9v29a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z'
-_PETAL = '<path fill="{}" transform="rotate({} 24 24)" d="M24 24V5a9.5 9.5 0 0 1 0 19z"/>'
-# The Google apps menu (the grid button at the top right): simplified drawings of each app's icon
-NTP_APP_ICONS = {key: f'<svg viewBox="0 0 48 48" aria-hidden="true">{body}</svg>' for key, body in {
-    "account": '<circle cx="24" cy="24" r="21" fill="#c2e7ff"/><circle cx="24" cy="19" r="7" fill="#0b57d0"/>'
-               '<path fill="#0b57d0" d="M11 36.2c2.9-4.1 7.6-6.2 13-6.2s10.1 2.1 13 6.2A17 17 0 0 1 24 42a17 17 0 0 1-13-5.8z"/>',
-    "search": _G_ICON,
-    "maps": '<path fill="#34a853" d="M24 3C16.3 3 10 9.2 10 17c0 10.4 14 28 14 28s14-17.6 14-28C38 9.2 31.7 3 24 3z"/>'
-            '<path fill="#4285f4" d="M36.2 10.2 24 22l7.6 9.9C35 26.6 38 21 38 17c0-2.5-.6-4.7-1.8-6.8z"/>'
-            '<path fill="#ea4335" d="M24 3c-4.4 0-8.3 2-10.9 5.2L24 22l12.2-11.8C33.8 5.9 29.2 3 24 3z"/>'
-            '<path fill="#fbbc04" d="M13.1 8.2A13.9 13.9 0 0 0 10 17c0 3.6 1.7 8 4 12.2L24 22z"/><circle cx="24" cy="17" r="5" fill="#fff"/>',
-    "youtube": '<rect x="2" y="10" width="44" height="30" rx="9" fill="#ff0000"/><path fill="#fff" d="M19.5 18v14l12-7z"/>',
-    "play": '<path fill="#4285f4" d="M9 5l16 19L9 43z"/><path fill="#34a853" d="M9 5l25 14-9 5z"/>'
-            '<path fill="#ea4335" d="M9 43l16-19 9 5z"/><path fill="#fbbc04" d="M34 19l7 4a1.2 1.2 0 0 1 0 2l-7 4-9-5z"/>',
-    "news": '<rect x="9" y="5" width="30" height="10" rx="2" fill="#34a853"/><rect x="7" y="8" width="34" height="8" rx="2" fill="#ea4335"/>'
-            '<rect x="5" y="12" width="38" height="30" rx="3" fill="#4285f4"/><path fill="#fff" d="M10 19h15v3H10zm0 6h15v3H10zm0 6h11v3H10z"/>'
-            '<rect x="29" y="19" width="9" height="15" rx="1" fill="#c2e7ff"/>',
-    "gmail": '<path fill="#4285f4" d="M3 16.2l10 7.5V40H6a3 3 0 0 1-3-3z"/><path fill="#34a853" d="M45 16.2l-10 7.5V40h7a3 3 0 0 0 3-3z"/>'
-             '<path fill="#ea4335" d="M35 11.2 24 19.45 13 11.2v12.5l11 8.25 11-8.25z"/>'
-             '<path fill="#c5221f" d="M3 12.3v3.9l10 7.5V11.2L9.9 8.9A4.3 4.3 0 0 0 3 12.3z"/>'
-             '<path fill="#fbbc04" d="M45 12.3v3.9l-10 7.5V11.2l3.1-2.3A4.3 4.3 0 0 1 45 12.3z"/>',
-    "meet": '<path fill="#00ac47" d="M4 15a3 3 0 0 1 3-3h22a3 3 0 0 1 3 3v18a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3z"/>'
-            '<path fill="#00832d" d="M32 20l10-7v22l-10-7z"/><path fill="#ea4335" d="M4 15a3 3 0 0 1 3-3h7v10H4z"/>'
-            '<path fill="#2684fc" d="M14 12h15a3 3 0 0 1 3 3v7H14z"/><path fill="#ffba00" d="M4 26h10v10H7a3 3 0 0 1-3-3z"/>',
-    "chat": '<path fill="#34a853" d="M8 6h32a4 4 0 0 1 4 4v22a4 4 0 0 1-4 4H18l-10 8V10a4 4 0 0 1 0-4z"/>'
-            '<circle cx="16" cy="21" r="2.6" fill="#fff"/><circle cx="24" cy="21" r="2.6" fill="#fff"/><circle cx="32" cy="21" r="2.6" fill="#fff"/>',
-    "contacts": '<circle cx="24" cy="24" r="21" fill="#1a73e8"/><circle cx="24" cy="19" r="6.5" fill="#fff"/>'
-                '<path fill="#fff" d="M12 34c2.5-4 7-6 12-6s9.5 2 12 6a15 15 0 0 1-24 0z"/>',
-    "drive": '<path fill="#00ac47" d="M16.6 6 3 29.6l7 12L23.6 18z"/><path fill="#ffba00" d="M16.6 6h14L45 29.6H31z"/>'
-             '<path fill="#2684fc" d="M10 41.6h28l7-12H17z"/>',
-    "calendar": '<rect x="6" y="6" width="36" height="36" rx="5" fill="#fff" stroke="#4285f4" stroke-width="4"/>'
-                '<text x="24" y="31.5" text-anchor="middle" font-size="17" font-weight="700" fill="#4285f4" '
-                'font-family="Arial, sans-serif">31</text>',
-    "translate": '<rect x="16" y="16" width="28" height="28" rx="3" fill="#e3e3e3"/><rect x="4" y="4" width="28" height="28" rx="3" '
-                 'fill="#4285f4"/><text x="18" y="25" fill="#fff" font-size="16" font-weight="700" text-anchor="middle" '
-                 'font-family="Arial, sans-serif">G</text><text x="36" y="40" fill="#4285f4" font-size="12" text-anchor="middle" '
-                 'font-family="sans-serif">文</text>',
-    "photos": "".join(_PETAL.format(color, angle) for color, angle in
-                      (("#ea4335", 0), ("#4285f4", 90), ("#34a853", 180), ("#fbbc04", 270))),
-    "docs": f'<path fill="#4285f4" d="{_PAGE}"/><path fill="#a1c2fa" d="M29 4v9h9z"/>'
-            '<path fill="#fff" d="M16 22h16v2.5H16zm0 5h16v2.5H16zm0 5h11v2.5H16z"/>',
-    "sheets": f'<path fill="#0f9d58" d="{_PAGE}"/><path fill="#87ceac" d="M29 4v9h9z"/>'
-              '<path fill="#fff" fill-rule="evenodd" d="M16 21h16v14H16zm2.5 2.5v3h4.2v-3zm6.8 0v3h4.2v-3zm-6.8 5.5v3.5h4.2V29zm6.8 0v3.5h4.2V29z"/>',
-    "slides": f'<path fill="#f4b400" d="{_PAGE}"/><path fill="#fadb80" d="M29 4v9h9z"/>'
-              '<path fill="#fff" fill-rule="evenodd" d="M15 21h18v13H15zm2.5 2.5v8h13v-8z"/>',
-    "gemini": '<defs><linearGradient id="gem" x1="8" y1="40" x2="40" y2="8" gradientUnits="userSpaceOnUse">'
-              '<stop offset="0" stop-color="#1c7df1"/><stop offset=".5" stop-color="#5684d1"/><stop offset="1" stop-color="#a87ffb"/>'
-              '</linearGradient></defs><path fill="url(#gem)" d="M24 4c1.2 10.6 9.4 18.8 20 20-10.6 1.2-18.8 9.4-20 20-1.2-10.6-'
-              '9.4-18.8-20-20 10.6-1.2 18.8-9.4 20-20z"/>',
-}.items()}
-NTP_APPS = (("account", "Account", "https://myaccount.google.com/"), ("search", "Search", "https://www.google.com/"),
-            ("maps", "Maps", "https://maps.google.com/"), ("youtube", "YouTube", "https://www.youtube.com/"),
-            ("play", "Play", "https://play.google.com/"), ("news", "News", "https://news.google.com/"),
-            ("gmail", "Gmail", "https://mail.google.com/mail/"), ("meet", "Meet", "https://meet.google.com/"),
-            ("chat", "Chat", "https://chat.google.com/"), ("contacts", "Contacts", "https://contacts.google.com/"),
-            ("drive", "Drive", "https://drive.google.com/"), ("calendar", "Calendar", "https://calendar.google.com/"),
-            ("translate", "Translate", "https://translate.google.com/"), ("photos", "Photos", "https://photos.google.com/"),
-            ("docs", "Docs", "https://docs.google.com/document/"), ("sheets", "Sheets", "https://docs.google.com/spreadsheets/"),
-            ("slides", "Slides", "https://docs.google.com/presentation/"), ("gemini", "Gemini", "https://gemini.google.com/"))
-
-# Google Chrome's New Tab page, after Chromium's chrome/browser/resources/new_tab_page (app, logo, searchbox,
-# most_visited, customize buttons): the same layout, sizes and colours.
-NEWTAB_HTML = r"""<!doctype html>
-<html lang="en" data-appearance="{{APPEARANCE}}" data-logo="{{LOGO_MODE}}"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{NONCE}}'; style-src 'unsafe-inline'; img-src foxglove: data:; connect-src foxglove:; base-uri 'none'; form-action 'none'">
-<meta name="color-scheme" content="light dark"><title>New Tab</title>
-<style id="theme">{{THEME_CSS}}</style>
+NEWTAB_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark">
+<title>New Tab</title>
 <style>
-* { box-sizing: border-box; }
-html { height: 100%; }
-body { margin: 0; min-height: 100%; min-width: fit-content; background: var(--bg); color: var(--text); overflow-x: hidden;
-  font: 13px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-button { font: inherit; color: inherit; }
-svg { display: block; }
-[hidden] { display: none !important; }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.icon { width: 20px; height: 20px; fill: currentColor; }
-
-/* the One Google Bar */
-#ogb { position: absolute; top: 0; right: 0; height: 60px; display: flex; align-items: center; gap: 4px; padding: 0 16px 0 8px; z-index: 3; }
-#ogb .link { color: var(--ogb-text); text-decoration: none; font-size: 13px; line-height: 24px; padding: 0 8px; }
-#ogb .link:hover { text-decoration: underline; }
-.round { width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; padding: 0; cursor: pointer;
-  display: grid; place-items: center; color: var(--icon); text-decoration: none; }
-.round:hover, .round[aria-expanded=true] { background: var(--ogb-hover); }
-.round .icon { width: 24px; height: 24px; }
-#avatar span { width: 32px; height: 32px; border-radius: 50%; background: var(--avatar-bg); color: var(--avatar-fg); display: grid; place-items: center; }
-#avatar .icon { width: 22px; height: 22px; }
-#apps-menu { position: fixed; top: 60px; right: 12px; width: 328px; max-height: calc(100vh - 76px); overflow-y: auto; z-index: 20;
-  background: var(--apps-bg); border-radius: 28px; padding: 8px; box-shadow: var(--menu-shadow); }
-.apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--apps-card); border-radius: 24px; padding: 16px 12px; }
-.app { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border-radius: 16px; color: var(--text);
-  text-decoration: none; font-size: 14px; }
-.app:hover { background: var(--menu-hover); }
-.app svg { width: 40px; height: 40px; }
-
-/* logo, search box, shortcuts */
-#content { display: flex; flex-direction: column; align-items: center; padding-top: 56px; min-height: 100vh; position: relative; z-index: 1; }
-#logo { flex-shrink: 0; min-height: 168px; display: flex; flex-direction: column; justify-content: flex-end; margin-bottom: 38px; user-select: none; }
-#logo svg { width: 272px; height: 92px; }
-.wordmark { font: 500 84px/92px "Product Sans", "Google Sans", Futura, "Century Gothic", "Avenir Next", system-ui, sans-serif;
-  letter-spacing: -2px; color: var(--logo-text); white-space: nowrap; }
-.wordmark .b { color: #4285f4; } .wordmark .r { color: #ea4335; } .wordmark .y { color: #fbbc05; } .wordmark .g { color: #34a853; }
-:root[data-logo=single] .wordmark span { color: var(--logo-text); }
-#tiles { --columns: 5; display: grid; grid-template-columns: repeat(var(--columns), 112px); justify-content: center; margin-top: 8px; }
-.tile { position: relative; width: 112px; height: 112px; border-radius: 4px; display: flex; flex-direction: column; align-items: center;
-  color: var(--tile-text); text-decoration: none; cursor: pointer; border: 0; background: none; padding: 0; user-select: none; outline-offset: -2px; }
-.tile:hover, .tile:focus-visible { background: var(--tile-hover); }
-.tile-icon { margin-top: 16px; width: 48px; height: 48px; flex-shrink: 0; border-radius: 50%; background: var(--tile-bg); display: grid; place-items: center; }
-.tile-icon img { width: 24px; height: 24px; }
-.tile-icon .icon { width: 24px; height: 24px; }
-.monogram { font-size: 18px; font-weight: 500; color: var(--icon); text-transform: uppercase; }
-.tile-title { margin-top: 6px; width: 88px; height: 28px; padding: 2px 8px; display: flex; align-items: center; }
-.tile-title span { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 13px; line-height: 16px; }
-.tile-action { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border: 0; border-radius: 50%; background: none; padding: 0;
-  display: grid; place-items: center; color: var(--icon); cursor: pointer; opacity: 0; }
-.tile:hover .tile-action, .tile:focus-within .tile-action, .tile-action:focus-visible { opacity: 1; }
-.tile-action:hover { background: var(--tile-hover); }
-.tile-action .icon { width: 16px; height: 16px; }
-.tile.dragging { opacity: .4; }
-
-/* Customize Chrome */
-#customize { position: fixed; right: 16px; bottom: 16px; z-index: 2; height: 32px; border: 0; border-radius: 16px; padding: 0 16px 0 12px;
-  display: flex; align-items: center; gap: 8px; background: var(--tonal); color: var(--on-tonal); font-weight: 500; cursor: pointer;
-  box-shadow: 0 1px 2px 0 rgba(0,0,0,.3), 0 1px 3px 1px rgba(0,0,0,.15); }
-#customize:hover { background-image: linear-gradient(rgba(127,127,127,.12), rgba(127,127,127,.12)); }
-#customize .icon { width: 16px; height: 16px; }
-#panel { position: fixed; top: 0; right: 0; bottom: 0; width: 360px; max-width: 100vw; z-index: 10; overflow-y: auto; background: var(--panel-bg);
-  border-left: 1px solid var(--divider); box-shadow: -2px 0 6px rgba(0,0,0,.12); transform: translateX(105%); transition: transform .2s ease;
-  visibility: hidden; padding-bottom: 24px; }
-#panel.open { transform: none; visibility: visible; }
-.panel-head { display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 8px 0 20px; }
-.panel-head h2 { margin: 0; font-size: 15px; font-weight: 500; }
-.panel-head .round { color: var(--text-2); }
-.card { margin: 0 12px 12px; padding: 16px; border-radius: 12px; background: var(--card-bg); }
-.card h3 { margin: 0 0 14px; font-size: 13px; font-weight: 500; }
-.chips { display: grid; grid-template-columns: repeat(6, 40px); gap: 12px; justify-content: space-between; }
-.chip { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--divider); cursor: pointer; padding: 0;
-  background: linear-gradient(135deg, var(--chip) 50%, color-mix(in srgb, var(--chip) 30%, #fff) 50%); }
-.chip.default { --chip: #1a73e8; background: linear-gradient(135deg, #e8f0fe 50%, #1a73e8 50%); }
-.chip[aria-pressed=true] { outline: 2px solid var(--primary); outline-offset: 2px; }
-.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; cursor: pointer; }
-.switch { appearance: none; width: 32px; height: 18px; border-radius: 9px; background: var(--outline); position: relative; cursor: pointer; margin: 0; flex-shrink: 0; transition: background .15s; }
-.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); transition: left .15s; }
-.switch:checked { background: var(--primary); }
-.switch:checked::after { left: 17px; background: var(--on-primary); }
-.radio { display: flex; gap: 12px; padding: 10px 0; cursor: pointer; align-items: flex-start; }
-.radio input { margin: 2px 0 0; accent-color: var(--primary); width: 16px; height: 16px; }
-.radio b { display: block; font-weight: 400; }
-.radio small { display: block; color: var(--text-2); font-size: 12px; margin-top: 2px; }
-.radios[aria-disabled=true] { opacity: .45; pointer-events: none; }
-
-/* menus, dialogs, toast */
-.menu { position: fixed; z-index: 20; min-width: 160px; padding: 8px 0; background: var(--menu-bg); border-radius: 4px; box-shadow: var(--menu-shadow); }
-.menu button { display: block; width: 100%; height: 32px; padding: 0 24px; border: 0; background: none; text-align: left; cursor: pointer; color: var(--text); }
-.menu button:hover, .menu button:focus-visible { background: var(--menu-hover); outline: none; }
-dialog { width: 320px; border: 0; border-radius: 8px; padding: 0; background: var(--dialog-bg); color: var(--text);
-  box-shadow: 0 1px 3px 0 rgba(0,0,0,.3), 0 4px 8px 3px rgba(0,0,0,.15); }
-dialog::backdrop { background: var(--scrim); }
-dialog h2 { margin: 0; padding: 20px 20px 16px; font-size: 15px; font-weight: 400; }
-.field { padding: 0 20px 12px; }
-.field label { display: block; margin-bottom: 4px; color: var(--text-2); font-size: 12px; }
-.field input { width: 100%; height: 32px; border: 0; border-radius: 4px; padding: 0 8px; background: var(--field-bg); color: var(--text); font: inherit; outline: none; }
-.field input:focus { box-shadow: inset 0 -2px 0 var(--focus); }
-.error { min-height: 16px; margin-top: 4px; color: var(--error); font-size: 12px; }
-.buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 20px; }
-.btn { height: 32px; padding: 0 16px; border: 1px solid var(--outline); border-radius: 16px; background: none; color: var(--link); font-weight: 500; cursor: pointer; }
-.btn.action { background: var(--primary); border-color: transparent; color: var(--on-primary); }
-.btn:disabled { opacity: .38; cursor: default; }
-#toast { position: fixed; left: 24px; bottom: 24px; z-index: 30; min-height: 48px; max-width: calc(100vw - 48px); display: flex; align-items: center;
-  gap: 16px; padding: 6px 8px 6px 16px; border-radius: 8px; background: var(--toast-bg); color: var(--toast-text);
-  box-shadow: 0 1px 3px 0 rgba(0,0,0,.3), 0 4px 8px 3px rgba(0,0,0,.15); }
-#toast span { flex: 1; }
-#toast button { height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: none; color: var(--toast-link); font-weight: 500; cursor: pointer; }
-#toast button:hover { background: rgba(127,127,127,.18); }
+html, body { height: 100%; margin: 0; }
+body { display: grid; place-items: center; overflow: hidden; background: {{BG}}; -webkit-font-smoothing: antialiased;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif; }
+body::before { content: ""; position: fixed; inset: 0; pointer-events: none; animation: bloom 1.8s var(--ease) both;
+  background: radial-gradient(64vmax 40vmax at 50% 40%, rgba(255,255,255,.06), transparent 70%); }
+:root { --ease: cubic-bezier(.16,1,.3,1); }
+h1 { position: relative; margin: 0 32px 10vh; text-align: center; font-size: clamp(34px, 4.4vw, 58px); font-weight: 600;
+  line-height: 1.12; letter-spacing: -.035em; color: transparent; background: linear-gradient(180deg, #fff 25%, #85858d);
+  -webkit-background-clip: text; background-clip: text; animation: rise 1s var(--ease) both; }
+footer { position: fixed; left: 18px; bottom: 14px; font-size: 11px; letter-spacing: .05em; color: {{TEXT_3}};
+  user-select: none; animation: rise 1.2s .3s var(--ease) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); filter: blur(8px); } }
+@keyframes bloom { from { opacity: 0; transform: scale(.9); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+@media (forced-colors: active) { h1 { color: CanvasText; background: none; } }
 </style></head>
-<body>
-<header id="ogb" {{OGB}}>
-  <a class="link" href="https://mail.google.com/mail/&amp;ogbl">Gmail</a>
-  <a class="link" href="https://www.google.com/imghp?hl=en&amp;ogbl">Images</a>
-  <button id="apps" class="round" type="button" title="Google apps" aria-label="Google apps" aria-expanded="false" aria-haspopup="true">
-    <svg class="icon" viewBox="0 0 24 24"><path d="M6 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 12c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm-6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0-6c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm4-8c0 1.1.9 2 2 2s2-.9 2-2-.9-2-2-2-2 .9-2 2zm-4 2c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6 6c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 6c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z"/></svg>
-  </button>
-  <a id="avatar" class="round" href="https://accounts.google.com/" title="Google Account" aria-label="Google Account"><span>
-    <svg class="icon" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
-  </span></a>
-</header>
-<div id="apps-menu" role="menu" hidden><div class="apps">{{APPS}}</div></div>
-<main id="content">
-  <div id="logo">{{LOGO}}</div>
-  <div id="tiles" role="list" aria-label="Shortcuts"></div>
-</main>
-<button id="customize" type="button" title="Customize this page" aria-controls="panel" aria-expanded="false">
-  <svg class="icon" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
-  <span>Customize Chrome</span>
-</button>
-<aside id="panel" aria-label="Customize Chrome">
-  <div class="panel-head"><h2>Customize Chrome</h2>
-    <button id="panel-close" class="round" type="button" title="Close" aria-label="Close"><svg class="icon" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
-  </div>
-  <section class="card"><h3>Appearance</h3>
-    <div class="chips"><button type="button" class="chip default" data-theme="" title="Default" aria-label="Default"></button>{{COLORS}}</div>
-  </section>
-  <section class="card"><h3>Shortcuts</h3>
-    <label class="row"><span>Show shortcuts</span><input id="show" class="switch" type="checkbox" role="switch"></label>
-    <div class="radios" id="modes">
-      <label class="radio"><input type="radio" name="mode" value="custom"><span><b>My shortcuts</b><small>Shortcuts are curated by you</small></span></label>
-      <label class="radio"><input type="radio" name="mode" value="most_visited"><span><b>Most visited sites</b><small>Shortcuts are suggested based on websites you visit often</small></span></label>
-    </div>
-  </section>
-</aside>
-<div id="tile-menu" class="menu" role="menu" hidden>
-  <button id="menu-edit" type="button" role="menuitem">Edit shortcut</button>
-  <button id="menu-remove" type="button" role="menuitem">Remove</button>
-</div>
-<dialog id="edit">
-  <form method="dialog" id="edit-form">
-    <h2 id="edit-title">Add shortcut</h2>
-    <div class="field"><label for="name">Name</label><input id="name" maxlength="200" spellcheck="false"></div>
-    <div class="field"><label for="url">URL</label><input id="url" maxlength="2048" spellcheck="false"><div id="url-error" class="error"></div></div>
-    <div class="buttons"><button id="cancel" class="btn" type="button">Cancel</button><button id="done" class="btn action" type="submit">Done</button></div>
-  </form>
-</dialog>
-<div id="toast" role="status" hidden><span id="toast-text"></span><button id="toast-undo" type="button">Undo</button><button id="toast-restore" type="button">Restore all</button></div>
-<template id="i-more"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></template>
-<template id="i-close"><svg class="icon" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></template>
-<template id="i-add"><svg class="icon" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></template>
-<script type="application/json" id="state">{{STATE}}</script>
-<script nonce="{{NONCE}}">
-(() => {
-"use strict";
-const $ = (id) => document.getElementById(id);
-const S = JSON.parse($("state").textContent);
-const tiles = $("tiles"), menu = $("tile-menu"), dialog = $("edit"), panel = $("panel"), apps = $("apps-menu");
-let menuIndex = -1, editing = -1, dragFrom = -1, undo = null, toastTimer = 0;
-
-async function api(body) {
-  const response = await fetch("/api", {method: "POST", body: JSON.stringify(body),
-    headers: {"Content-Type": "application/json", "X-NTP-Token": S.token}});
-  const answer = await response.json();
-  if (answer.error) throw new Error(answer.error);
-  return answer;
-}
-async function change(body) { const state = await api(body); Object.assign(S, state); render(); return state; }
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-const icon = (name) => $("i-" + name).content.firstElementChild.cloneNode(true);
-const nameOf = (t) => t.title || (() => { try { return new URL(t.url).hostname.replace(/^www\./, ""); } catch { return t.url; } })();
-const copy = () => S.tiles.map((t) => ({title: t.title, url: t.url}));
-
-function monogram(name) { return el("span", "monogram", (name.replace(/^www\./, "")[0] || "?")); }
-
-function tile(t, index) {
-  const a = el("a", "tile"), name = nameOf(t);
-  a.href = t.url; a.title = name; a.setAttribute("role", "listitem"); a.draggable = S.mode === "custom";
-  const iconBox = el("div", "tile-icon");
-  if (t.icon) {
-    const img = new Image(); img.alt = ""; img.draggable = false; img.src = t.icon;
-    img.addEventListener("error", () => img.replaceWith(monogram(name)));
-    iconBox.append(img);
-  } else iconBox.append(monogram(name));
-  const title = el("div", "tile-title"); title.append(el("span", "", name));
-  const action = el("button", "tile-action"); action.type = "button";
-  if (S.mode === "custom") {
-    action.title = action.ariaLabel = `More actions for ${name} shortcut`; action.append(icon("more"));
-    action.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); openMenu(index, action); });
-  } else {
-    action.title = action.ariaLabel = "Don't show on this page"; action.append(icon("close"));
-    action.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); hideSite(t); });
-  }
-  a.append(iconBox, title, action);
-  if (S.mode === "custom") {
-    a.addEventListener("dragstart", (e) => { dragFrom = index; a.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/uri-list", t.url); });
-    a.addEventListener("dragend", () => { a.classList.remove("dragging"); dragFrom = -1; });
-    a.addEventListener("dragover", (e) => { if (dragFrom >= 0) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } });
-    a.addEventListener("drop", (e) => {
-      e.preventDefault();
-      const from = dragFrom; dragFrom = -1;
-      if (from >= 0 && from !== index) change({action: "move", index: from, to: index}).catch(() => {});
-    });
-  }
-  return a;
-}
-
-function render() {
-  $("theme").textContent = S.theme_css;
-  document.documentElement.dataset.logo = S.theme ? "single" : "color";
-  tiles.hidden = !S.show;
-  tiles.replaceChildren(...S.tiles.map(tile));
-  const n = tiles.children.length;
-  tiles.style.setProperty("--columns", n <= 5 ? Math.max(n, 1) : Math.ceil(n / 2));
-  $("show").checked = S.show;
-  $("modes").setAttribute("aria-disabled", String(!S.show));
-  for (const radio of document.querySelectorAll("input[name=mode]")) radio.checked = radio.value === S.mode;
-  for (const chip of document.querySelectorAll(".chip")) chip.setAttribute("aria-pressed", String(chip.dataset.theme === S.theme));
-}
-
-// ── shortcut menu, dialog, toast ──
-function closeMenus() {
-  menu.hidden = true; apps.hidden = true; $("apps").setAttribute("aria-expanded", "false");
-}
-function openMenu(index, anchor) {
-  closeMenus();
-  menuIndex = index;
-  const r = anchor.getBoundingClientRect();
-  menu.hidden = false;
-  menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + "px";
-  menu.style.top = Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8) + "px";
-  $("menu-edit").focus();
-}
-$("menu-edit").addEventListener("click", () => { closeMenus(); openDialog(menuIndex); });
-$("menu-remove").addEventListener("click", async () => {
-  closeMenus();
-  const before = copy();
-  try { await change({action: "remove", index: menuIndex}); showToast("Shortcut removed", () => change({action: "set", items: before}), restoreDefaults); }
-  catch (err) { showToast(err.message); }
-});
-function openDialog(index) {
-  editing = index;
-  const t = index >= 0 ? S.tiles[index] : {title: "", url: ""};
-  $("edit-title").textContent = index >= 0 ? "Edit shortcut" : "Add shortcut";
-  $("name").value = index >= 0 ? nameOf(t) : ""; $("url").value = t.url; $("url-error").textContent = "";
-  $("done").disabled = !$("url").value.trim();
-  dialog.showModal(); $("name").focus();
-}
-$("url").addEventListener("input", () => { $("done").disabled = !$("url").value.trim(); $("url-error").textContent = ""; });
-$("cancel").addEventListener("click", () => dialog.close());
-$("edit-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const before = copy(), adding = editing < 0;
-  try {
-    await change({action: adding ? "add" : "edit", index: editing, title: $("name").value, url: $("url").value});
-  } catch (err) { $("url-error").textContent = err.message; return; }
-  dialog.close();
-  showToast(adding ? "Shortcut added" : "Shortcut edited", () => change({action: "set", items: before}), restoreDefaults);
-});
-async function hideSite(t) {
-  try {
-    await change({action: "hide", url: t.url});
-    showToast("Shortcut removed", () => change({action: "unhide", url: t.url}), () => change({action: "unhide_all"}), "Restore all");
-  } catch (err) { showToast(err.message); }
-}
-const restoreDefaults = () => change({action: "restore_defaults"});
-function showToast(text, onUndo, onRestore, restoreText) {
-  $("toast-text").textContent = text;
-  $("toast-restore").textContent = restoreText || "Restore default shortcuts";
-  undo = onUndo || null;
-  $("toast-undo").hidden = !onUndo; $("toast-restore").hidden = !onRestore;
-  $("toast-restore").onclick = onRestore ? () => { hideToast(); onRestore().catch(() => {}); } : null;
-  $("toast").hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 10000);
-}
-function hideToast() { $("toast").hidden = true; undo = null; }
-function doUndo() { const action = undo; hideToast(); if (action) action().catch((err) => showToast(err.message)); }
-$("toast-undo").addEventListener("click", doUndo);
-
-// ── Google apps, Customize Chrome ──
-$("apps").addEventListener("click", (e) => {
-  e.stopPropagation();
-  const open = apps.hidden;
-  closeMenus(); apps.hidden = !open; $("apps").setAttribute("aria-expanded", String(open));
-});
-function setPanel(open) {
-  panel.classList.toggle("open", open); $("customize").setAttribute("aria-expanded", String(open));
-  if (open) $("panel-close").focus();
-}
-$("customize").addEventListener("click", (e) => { e.stopPropagation(); setPanel(!panel.classList.contains("open")); });
-$("panel-close").addEventListener("click", () => setPanel(false));
-$("show").addEventListener("change", () => change({action: "prefs", show: $("show").checked}).catch(() => {}));
-for (const radio of document.querySelectorAll("input[name=mode]"))
-  radio.addEventListener("change", () => change({action: "prefs", mode: radio.value}).catch(() => {}));
-for (const chip of document.querySelectorAll(".chip"))
-  chip.addEventListener("click", () => change({action: "prefs", theme: chip.dataset.theme}).catch(() => {}));
-
-document.addEventListener("click", (e) => {
-  if (!menu.contains(e.target) && !apps.contains(e.target)) closeMenus();
-  if (panel.classList.contains("open") && !panel.contains(e.target) && !dialog.open) setPanel(false);
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { closeMenus(); setPanel(false); }
-  const typing = /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || "");
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && undo && !typing) { e.preventDefault(); doUndo(); }
-});
-render();
-})();
-</script>
-</body></html>"""
+<body><h1>{{GREETING}}</h1><footer>{{APP}} {{VERSION}}</footer></body></html>"""
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
@@ -7592,38 +6950,21 @@ SETTINGS_HTML = r"""<!doctype html>
 <meta name="color-scheme" content="dark">
 <title>Settings</title>
 <style>
-@property --g1 { syntax: "<color>"; inherits: true; initial-value: #6d7cff; }
-@property --g2 { syntax: "<color>"; inherits: true; initial-value: #c86be0; }
-@property --g3 { syntax: "<color>"; inherits: true; initial-value: #ff8a5c; }
-@property --base { syntax: "<color>"; inherits: true; initial-value: #121019; }
-@property --accent { syntax: "<color>"; inherits: true; initial-value: #b9a3ff; }
-:root { --text: #f6f4fb; --text-2: #cbc6d8; --text-3: #9b95ab; --surface: rgba(255,255,255,.045);
-  --surface-hover: rgba(255,255,255,.075); --line: rgba(255,255,255,.08); --ease: cubic-bezier(.16,1,.3,1);
-  transition: --g1 .9s var(--ease), --g2 .9s var(--ease), --g3 .9s var(--ease), --base .9s var(--ease), --accent .5s var(--ease);
-  color-scheme: dark; }
+:root { --base: {{BG}}; --accent: #f5f5f7; --text: #f5f5f7; --text-2: #b6b6bc; --text-3: #8a8a91;
+  --surface: rgba(255,255,255,.035); --surface-hover: rgba(255,255,255,.065); --line: rgba(255,255,255,.08);
+  --ease: cubic-bezier(.16,1,.3,1); color-scheme: dark; }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 28px; }
 body { margin: 0; background: var(--base); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text",
   "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
-::selection { background: var(--accent); color: #14121a; }
+::selection { background: var(--accent); color: #0b0b0c; }
 ::-webkit-scrollbar { width: 10px; } ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 5px;
   border: 3px solid transparent; background-clip: padding-box; } ::-webkit-scrollbar-track { background: transparent; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* the glow: the same three colours drifting as behind the browser's tabs */
-.aura { position: fixed; inset: 0; overflow: hidden; pointer-events: none; animation: bloom 1.4s var(--ease) both; }
-.aura i { position: absolute; width: 80vmax; height: 80vmax; border-radius: 50%; will-change: transform; }
-.aura .b1 { background: radial-gradient(closest-side, color-mix(in srgb, var(--g1) 55%, transparent), transparent);
-  left: -30vmax; top: -45vmax; animation: drift1 31s ease-in-out infinite alternate; }
-.aura .b2 { background: radial-gradient(closest-side, color-mix(in srgb, var(--g2) 45%, transparent), transparent);
-  left: 20vmax; top: -50vmax; animation: drift2 41s ease-in-out infinite alternate; }
-.aura .b3 { background: radial-gradient(closest-side, color-mix(in srgb, var(--g3) 40%, transparent), transparent);
-  right: -35vmax; top: -40vmax; animation: drift3 37s ease-in-out infinite alternate; }
-.aura::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to bottom, transparent 0, var(--base) 78vh); }
-@keyframes bloom { from { opacity: 0; transform: scale(1.06); } }
-@keyframes drift1 { to { transform: translate(28vmax, 14vmax) scale(1.1); } }
-@keyframes drift2 { to { transform: translate(-24vmax, 18vmax) scale(.9); } }
-@keyframes drift3 { to { transform: translate(-20vmax, 10vmax) scale(1.15); } }
+body::before { content: ""; position: fixed; inset: 0; pointer-events: none; animation: bloom 1.4s var(--ease) both;
+  background: radial-gradient(70vmax 44vmax at 50% -10%, rgba(255,255,255,.08), transparent 70%); }
+@keyframes bloom { from { opacity: 0; } }
 
 .shell { position: relative; display: grid; grid-template-columns: 232px minmax(0, 680px); gap: 48px; justify-content: center;
   padding: 0 32px; }
@@ -7640,10 +6981,10 @@ body { margin: 0; background: var(--base); color: var(--text); font: 14px/1.45 -
 
 main { padding: 36px 0 30vh; animation: rise .6s .08s var(--ease) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
 section { margin: 0 0 40px; }
 h2 { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 0 0 10px 4px; }
-.group { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
-  backdrop-filter: blur(24px) saturate(1.3); }
+.group { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .row { display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 11px 16px; width: 100%;
   border: 0; border-top: 1px solid var(--line); background: transparent; color: inherit; font: inherit; text-align: left; }
 .row:first-child { border-top: 0; }
@@ -7664,7 +7005,7 @@ input[type=checkbox].switch { appearance: none; flex: none; width: 38px; height:
 input[type=checkbox].switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: transform .28s var(--ease); }
 input[type=checkbox].switch:checked { background: var(--accent); }
-input[type=checkbox].switch:checked::after { transform: translateX(16px); }
+input[type=checkbox].switch:checked::after { transform: translateX(16px); background: #0b0b0c; }
 select, input[type=text] { font: inherit; color: var(--text); background: rgba(0,0,0,.28); border: 1px solid var(--line);
   border-radius: 9px; padding: 7px 10px; min-width: 200px; transition: border-color .2s, background .2s; }
 select:hover, input[type=text]:hover { border-color: rgba(255,255,255,.16); }
@@ -7674,74 +7015,13 @@ input[type=text]::placeholder { color: var(--text-3); }
   cursor: pointer; transition: background .15s; }
 .button:hover { background: rgba(255,255,255,.16); }
 
-/* themes */
-.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 10px; }
-.theme { display: flex; flex-direction: column; gap: 7px; padding: 0; border: 0; background: none; color: var(--text-2);
-  font: inherit; font-size: 12.5px; cursor: pointer; text-align: left; }
-.theme .swatch { position: relative; display: block; height: 62px; border-radius: 11px; overflow: hidden; background: var(--b);
-  box-shadow: 0 0 0 1px var(--line), 0 6px 16px -8px rgba(0,0,0,.6); transition: box-shadow .3s var(--ease), transform .2s var(--ease); }
-.theme .swatch i { position: absolute; width: 90px; height: 90px; border-radius: 50%; top: -30px; }
-.theme .swatch i:nth-child(1) { left: -30px; background: radial-gradient(closest-side, var(--c1), transparent); animation: swim 9s ease-in-out infinite alternate; }
-.theme .swatch i:nth-child(2) { left: 10px; background: radial-gradient(closest-side, var(--c2), transparent); animation: swim 11s -4s ease-in-out infinite alternate-reverse; }
-.theme .swatch i:nth-child(3) { right: -34px; background: radial-gradient(closest-side, var(--c3), transparent); animation: swim 13s -2s ease-in-out infinite alternate; }
-@keyframes swim { to { transform: translate(22px, 14px) scale(1.15); } }
-.theme .swatch b { position: absolute; left: 8px; bottom: 8px; width: 14px; height: 14px; border-radius: 50%; background: var(--a);
-  box-shadow: 0 1px 3px rgba(0,0,0,.4); }
-.theme:hover .swatch { transform: translateY(-2px); }
-.theme:active .swatch { transform: scale(.97); }
-.theme[aria-checked="true"] { color: var(--text); }
-.theme[aria-checked="true"] .swatch { box-shadow: 0 0 0 2px var(--base), 0 0 0 4px var(--accent), 0 8px 18px -8px rgba(0,0,0,.6); }
-.theme.custom .swatch { background: conic-gradient(from 200deg, var(--c1), var(--c2), var(--c3), var(--c1)); }
-.theme.custom .swatch i { display: none; }
-
-/* the custom colours: a card that unfolds from under the Custom tile */
-.custom-panel { display: grid; grid-template-rows: 0fr; margin-top: -14px; opacity: 0; transform: translateY(-12px) scale(.97);
-  transform-origin: var(--ox, 90%) 0; transition: grid-template-rows .5s var(--ease), margin .5s var(--ease), opacity .22s,
-  transform .5s var(--ease); }
-.custom-panel.open { grid-template-rows: 1fr; margin-top: 0; opacity: 1; transform: none; transition: grid-template-rows .5s var(--ease),
-  margin .5s var(--ease), opacity .35s .05s, transform .55s var(--ease); }
-.custom-panel > div { min-height: 0; overflow: hidden; }
-.custom-card { position: relative; margin-top: 8px; padding: 14px; border-radius: 14px; display: grid; gap: 14px;
-  background: color-mix(in srgb, var(--base), white 7%); box-shadow: 0 0 0 1px var(--line); }
-.custom-card::before { content: ""; position: absolute; top: -6px; left: var(--ox, 90%); width: 12px; height: 12px; margin-left: -6px;
-  background: inherit; border-radius: 2px; box-shadow: -1px -1px 0 0 var(--line); transform: rotate(45deg); transition: left .4s var(--ease); }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chip { display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border: 0; border-radius: 999px; font: inherit;
-  font-size: 12.5px; color: var(--text-2); background: rgba(255,255,255,.06); cursor: pointer;
-  transition: background .2s, color .2s, box-shadow .3s var(--ease); }
-.chip i { width: 20px; height: 20px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.25);
-  transition: transform .35s var(--ease), background .2s; }
-.chip:hover { background: rgba(255,255,255,.1); color: var(--text); }
-.chip[aria-pressed="true"] { color: var(--text); background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 1.5px var(--accent); }
-.chip[aria-pressed="true"] i { transform: scale(1.15); }
-.picker { display: grid; grid-template-columns: minmax(0, 1fr) 196px; gap: 14px; }
-.sv { position: relative; height: 148px; border-radius: 10px; cursor: crosshair; touch-action: none;
-  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(var(--h, 0) 100% 50%)); }
-.hue { position: relative; height: 14px; margin: 4px 0; border-radius: 7px; cursor: pointer; touch-action: none;
-  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
-.knob { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: var(--c);
-  border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 2px 6px rgba(0,0,0,.45); pointer-events: none;
-  transition: transform .2s var(--ease); }
-.hue .knob { top: 50%; }
-.dragging .knob { transform: scale(1.25); }
-.sv:focus-visible, .hue:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.side { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
-.hexrow { display: flex; align-items: center; gap: 8px; }
-.hexrow i { flex: none; width: 30px; height: 30px; border-radius: 8px; background: var(--c); box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
-.hexrow input { min-width: 0; flex: 1; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-.presets { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
-.presets button { aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: var(--c); cursor: pointer;
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); transition: transform .25s var(--ease); }
-.presets button:hover { transform: scale(1.18); }
-
 .saved { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px); opacity: 0; padding: 8px 14px; border-radius: 10px;
-  background: #2e2b3a; color: var(--text); box-shadow: 0 10px 28px -10px rgba(0,0,0,.7); font-size: 13px;
+  background: #262628; color: var(--text); box-shadow: 0 10px 28px -10px rgba(0,0,0,.7); font-size: 13px;
   transition: opacity .18s, transform .18s; pointer-events: none; }
 .saved.show { opacity: 1; transform: translate(-50%, 0); transition: opacity .28s var(--ease), transform .28s var(--ease); }
 @media (max-width: 860px) { .shell { grid-template-columns: minmax(0, 680px); gap: 0; } .rail { display: none; } }
 </style></head>
 <body>
-<div class="aura" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i></div>
 <div class="shell">
 <nav class="rail" aria-label="Settings sections">
   <div class="brand">{{LOGO}}<span>Settings</span></div>
@@ -7753,24 +7033,8 @@ input[type=text]::placeholder { color: var(--text-3); }
 </nav>
 <main>
 <section id="appearance"><h2>Appearance</h2><div class="group">
-  <div class="row stack">
-    <div class="text"><b>Theme</b><span>The colours of the window frame, its moving glow and the accent.</span></div>
-    <div class="themes" id="themes" role="radiogroup" aria-label="Theme"></div>
-    <div class="custom-panel" id="custom" inert><div><div class="custom-card">
-      <div class="chips" role="group" aria-label="Colour to change">
-        <button type="button" class="chip" data-custom="0"><i></i>Glow 1</button><button type="button" class="chip" data-custom="1"><i></i>Glow 2</button>
-        <button type="button" class="chip" data-custom="2"><i></i>Glow 3</button><button type="button" class="chip" data-custom="accent"><i></i>Accent</button>
-      </div>
-      <div class="picker">
-        <div class="sv" id="sv" tabindex="0" role="slider" aria-label="Saturation and brightness (arrow keys)"><b class="knob"></b></div>
-        <div class="side">
-          <div class="hue" id="hue" tabindex="0" role="slider" aria-label="Hue" aria-valuemin="0" aria-valuemax="360"><b class="knob"></b></div>
-          <div class="hexrow"><i></i><input type="text" id="hex" maxlength="7" spellcheck="false" aria-label="Hex colour"></div>
-          <div class="presets" id="presets"></div>
-        </div>
-      </div>
-    </div></div></div>
-  </div>
+  <label class="row"><span class="text"><b>Your name</b><span>For the greeting on the New Tab page.</span></span>
+    <input type="text" data-key="user_name" data-saved="Name saved" placeholder="{{NAME}}" spellcheck="false" maxlength="60"></label>
   <label class="row"><span class="text"><b>Website appearance</b><span id="appearance-note">Light or dark, for sites that offer both.</span></span>
     <select data-key="website_appearance"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Follow the system</option></select></label>
   <label class="row"><span class="text"><b>Force dark mode on every website</b><span>Applies as pages load or reload.</span></span>
@@ -7781,7 +7045,7 @@ input[type=text]::placeholder { color: var(--text-3); }
 <section id="startup"><h2>On startup</h2><div class="group">
   <label class="row"><span class="text"><b>Open previous tabs when {{APP}} starts</b></span><input type="checkbox" class="switch" data-key="restore_session"></label>
   <label class="row"><span class="text"><b>Home page and new windows</b><span>Leave empty for the New Tab page.</span></span>
-    <input type="text" data-key="homepage" placeholder="New Tab page" spellcheck="false" maxlength="4096"></label>
+    <input type="text" data-key="homepage" data-saved="Home page saved" placeholder="New Tab page" spellcheck="false" maxlength="4096"></label>
 </div></section>
 
 <section id="search"><h2>Search engine</h2><div class="group">
@@ -7789,7 +7053,7 @@ input[type=text]::placeholder { color: var(--text-3); }
 </div></section>
 
 <section id="privacy"><h2>Privacy and security</h2><div class="group">
-  <label class="row"><span class="text"><b>Hide pages when {{APP}} isn't in focus</b><span>While another app is in front, the windows turn grey, so nobody sees your pages over your shoulder.</span></span>
+  <label class="row"><span class="text"><b>Hide pages when {{APP}} isn't in focus</b><span>While another app is in front, the windows go dark, so nobody sees your pages over your shoulder.</span></span>
     <input type="checkbox" class="switch" data-key="privacy_screen"></label>
   <button class="row" type="button" data-command="site_settings"><span class="text"><b>Site settings and cookies</b><span>Permissions, cookies and data each site keeps.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg></button>
   <button class="row" type="button" data-command="clear_data"><span class="text"><b>Clear browsing data</b><span>History, cookies, cache and more. Cookies are kept when you quit, so sites keep you signed in.</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg></button>
@@ -7843,42 +7107,8 @@ function say(text) {
   clearTimeout(savedTimer);
   savedTimer = setTimeout(() => el.classList.remove("show"), 1600);
 }
-function paint(theme) {
-  const root = document.documentElement.style;
-  root.setProperty("--base", theme.base);
-  theme.glow.forEach((c, i) => root.setProperty("--g" + (i + 1), c));
-  root.setProperty("--accent", theme.accent);
-}
-function swatch(b, t) {
-  const sw = b.querySelector(".swatch").style;
-  sw.setProperty("--b", t.base); t.glow.forEach((c, i) => sw.setProperty("--c" + (i + 1), c)); sw.setProperty("--a", t.accent);
-}
-function tile(key, name, t) {
-  const b = document.createElement("button");
-  b.type = "button"; b.className = "theme" + (key === "custom" ? " custom" : ""); b.dataset.theme = key;
-  b.setAttribute("role", "radio");
-  b.innerHTML = '<span class="swatch"><i></i><i></i><i></i><b></b></span><span class="name"></span>';
-  b.querySelector(".name").textContent = name;
-  swatch(b, t);
-  b.addEventListener("click", () => choose(key, t));
-  return b;
-}
-function render() {
-  const themes = $("#themes");
-  themes.replaceChildren(...S.themes.map((t) => tile(t.key, t.name, t)),
-    tile("custom", "Custom", {base: S.themes[0].base, glow: S.custom.glow, accent: S.custom.accent}));
-  update(S);
-}
 function update(state) {
   S = Object.assign(S, state);
-  paint(S.theme);
-  $$(".theme").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.theme === S.ui_theme)));
-  const panel = $("#custom"), open = S.ui_theme === "custom";
-  panel.classList.toggle("open", open);
-  panel.inert = !open;
-  swatch($(".theme.custom"), {base: S.themes[0].base, ...S.custom});
-  if (!dragging) { draft = null; showPicker(); }
-  aim();
   for (const el of $$("[data-key]")) {
     const v = S.values[el.dataset.key];
     if (el.type === "checkbox") el.checked = !!v;
@@ -7895,121 +7125,9 @@ async function set(key, value, message) {
   try { update(await api({action: "set", key, value})); if (message) say(message); }
   catch (e) { say(e.message); update(await api({action: "state"})); }
 }
-function choose(key, t) {
-  paint(key === "custom" ? {base: S.themes[0].base, ...custom()} : t);
-  set("ui_theme", key);
-}
-
-// the custom colour picker: a saturation/brightness square, a hue bar, hex and presets for the chosen chip
-const PRESETS = ["#6d7cff", "#c86be0", "#ff8a5c", "#ffb36b", "#ffd166", "#7ae582",
-                 "#2ec4b6", "#4cc9f0", "#4361ee", "#b9a3ff", "#f72585", "#f6f4fb"];
-let draft = null, slot = "0", hsv = [0, 0, 0], dragging = false;
-const custom = () => draft || {glow: [...S.custom.glow], accent: S.custom.accent};
-const colourOf = (c, k) => k === "accent" ? c.accent : c.glow[+k];
-const clamp01 = (x) => Math.min(1, Math.max(0, x));
-function hsvHex(h, s, v) {
-  const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
-  return "#" + [f(5), f(3), f(1)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
-}
-function hexHsv(hex) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-  const v = Math.max(r, g, b), d = v - Math.min(r, g, b);
-  const h = !d ? 0 : v === r ? ((g - b) / d + 6) % 6 : v === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return [h * 60, v ? d / v : 0, v];
-}
-function showPicker() {
-  const hex = colourOf(custom(), slot);
-  if (hsvHex(...hsv) !== hex) hsv = hexHsv(hex);
-  drawPicker(hex);
-}
-function drawPicker(hex) {
-  const panel = $("#custom"), c = custom();
-  panel.style.setProperty("--h", hsv[0]);
-  const sv = $("#sv .knob").style, hue = $("#hue .knob").style;
-  sv.left = hsv[1] * 100 + "%"; sv.top = (1 - hsv[2]) * 100 + "%"; sv.setProperty("--c", hex);
-  hue.left = hsv[0] / 3.6 + "%"; hue.setProperty("--c", `hsl(${hsv[0]} 100% 50%)`);
-  $(".hexrow i").style.setProperty("--c", hex);
-  $("#hue").setAttribute("aria-valuenow", Math.round(hsv[0]));
-  $("#sv").setAttribute("aria-valuetext", `${hex}: saturation ${Math.round(hsv[1] * 100)}%, brightness ${Math.round(hsv[2] * 100)}%`);
-  if (document.activeElement !== $("#hex")) $("#hex").value = hex;
-  $$(".chip").forEach((chip) => {
-    chip.setAttribute("aria-pressed", String(chip.dataset.custom === slot));
-    chip.style.setProperty("--c", colourOf(c, chip.dataset.custom));
-  });
-}
-function pick(hex, save) {
-  const c = custom();
-  if (slot === "accent") c.accent = hex; else c.glow[+slot] = hex;
-  draft = c;
-  const t = {base: S.themes[0].base, ...c};
-  paint(t);
-  swatch($(".theme.custom"), t);
-  drawPicker(hex);
-  if (save) set("ui_custom", c);
-}
-function aim() {  // the card's notch points at the Custom tile
-  const tile = $(".theme.custom"), panel = $("#custom");
-  if (!tile) return;
-  const t = tile.getBoundingClientRect(), p = panel.getBoundingClientRect();
-  panel.style.setProperty("--ox", (t.left + t.width / 2 - p.left) + "px");
-}
-function drag(el, move) {
-  el.addEventListener("pointerdown", (e) => {
-    try { el.setPointerCapture(e.pointerId); } catch {}  // (fails for a pointer the page made up)
-    el.classList.add("dragging");
-    dragging = true;
-    move(e, false);
-    const onMove = (e) => move(e, false);
-    const onUp = (e) => {
-      el.removeEventListener("pointermove", onMove); el.removeEventListener("pointerup", onUp);
-      el.removeEventListener("pointercancel", onUp);
-      el.classList.remove("dragging");
-      dragging = false;
-      move(e, true);
-    };
-    el.addEventListener("pointermove", onMove); el.addEventListener("pointerup", onUp); el.addEventListener("pointercancel", onUp);
-  });
-}
-const at = (e, el) => { const r = el.getBoundingClientRect(); return [clamp01((e.clientX - r.left) / r.width), clamp01((e.clientY - r.top) / r.height)]; };
-drag($("#sv"), (e, save) => { const [x, y] = at(e, $("#sv")); hsv[1] = x; hsv[2] = 1 - y; pick(hsvHex(...hsv), save); });
-drag($("#hue"), (e, save) => { hsv[0] = at(e, $("#hue"))[0] * 359.9; pick(hsvHex(...hsv), save); });
-// arrow keys nudge the colour (Shift: bigger steps); it's saved when the key comes up or focus moves on
-function keys(el, nudge) {
-  const step = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]};
-  let pending = false;
-  const save = () => { if (pending) { pending = false; pick(hsvHex(...hsv), true); } };
-  el.addEventListener("keydown", (e) => {
-    if (!step[e.key]) return;
-    e.preventDefault();
-    nudge(...step[e.key], e.shiftKey ? 10 : 2);
-    pending = true;
-    pick(hsvHex(...hsv), false);
-  });
-  el.addEventListener("keyup", (e) => { if (step[e.key]) save(); });
-  el.addEventListener("blur", save);  // (focus moved on before the key came up)
-}
-keys($("#sv"), (dx, dy, n) => { hsv[1] = clamp01(hsv[1] + dx * n / 100); hsv[2] = clamp01(hsv[2] + dy * n / 100); });
-keys($("#hue"), (dx, dy, n) => { hsv[0] = Math.min(359.9, Math.max(0, hsv[0] + (dx || dy) * n * 2)); });
-function typed(save) {
-  const v = $("#hex").value.trim().toLowerCase(), hex = v.startsWith("#") ? v : "#" + v;
-  if (/^#[0-9a-f]{6}$/.test(hex)) { hsv = hexHsv(hex); pick(hex, save); }
-  else if (save) $("#hex").value = colourOf(custom(), slot);
-}
-$("#hex").addEventListener("input", () => typed(false));
-$("#hex").addEventListener("change", () => typed(true));
-$("#hex").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#hex").blur(); });
-$("#presets").replaceChildren(...PRESETS.map((hex) => {
-  const b = document.createElement("button");
-  b.type = "button"; b.title = hex; b.style.setProperty("--c", hex);
-  b.addEventListener("click", () => { hsv = hexHsv(hex); pick(hex, true); });
-  return b;
-}));
-for (const chip of $$(".chip")) chip.addEventListener("click", () => { slot = chip.dataset.custom; showPicker(); });
-
 $("#engines").replaceChildren(...S.engines.map((name) => new Option(name, name)));
 for (const el of $$("[data-key]")) {
-  el.addEventListener("change", () => set(el.dataset.key, el.type === "checkbox" ? el.checked : el.value,
-                                          el.type === "text" ? "Home page saved" : ""));
+  el.addEventListener("change", () => set(el.dataset.key, el.type === "checkbox" ? el.checked : el.value, el.dataset.saved || ""));
 }
 for (const el of $$("[data-command]")) {
   el.addEventListener("click", async () => {
@@ -8049,8 +7167,8 @@ function onScroll() {
   mark(current);
 }
 addEventListener("scroll", onScroll, {passive: true});
-addEventListener("resize", () => { onScroll(); aim(); });
-render();
+addEventListener("resize", onScroll);
+update(S);
 onScroll();
 </script>
 </body></html>
@@ -8068,6 +7186,22 @@ class WebPage(QWebEnginePage):
         self.certificateError.connect(self._on_certificate_error)
         self.authenticationRequired.connect(self._on_authentication)
         self.proxyAuthenticationRequired.connect(lambda url, auth, host: self._on_authentication(url, auth, proxy=host))
+        self.urlChanged.connect(self._own_pages_as_drawn)
+
+    _as_drawn = False
+
+    def _own_pages_as_drawn(self, url: QUrl) -> None:
+        """Forced dark mode is for websites. With a light website appearance it also darkened the browser's own pages,
+        which are dark already: the greeting lost its light and a switch that was on looked off."""
+        own = url.scheme() == "foxglove"
+        if own == self._as_drawn:
+            return
+        self._as_drawn = own
+        forced = QWebEngineSettings.WebAttribute.ForceDarkMode
+        if own:
+            self.settings().setAttribute(forced, False)
+        else:
+            self.settings().resetAttribute(forced)
 
     def javaScriptConsoleMessage(self, level, message, line, source) -> None:  # keep the terminal quiet
         if message.startswith(AUTOFILL_POKE) and (autofill := Autofill.of(self.profile())) is not None \
@@ -8236,9 +7370,9 @@ class Tab(QWidget):
     """One browser tab: the web view, optional developer tools and the tab's notification bars."""
 
     def _paint_blank(self, url: QUrl) -> None:
-        """What shows before a page paints: the theme's colour for a new tab and the browser's own pages (no white flash),
-        white for web pages (it's also the colour of pages that set none)."""
-        dark = (url.isEmpty() or url.scheme() == "foxglove") and self.win.settings.get("website_appearance") != "light"
+        """What shows before a page paints: the browser's dark grey for a new tab and the browser's own pages (no white
+        flash), white for web pages (it's also the colour of pages that set none)."""
+        dark = url.isEmpty() or url.scheme() == "foxglove"
         self.page.setBackgroundColor(QColor(P.TOOLBAR if dark else "#ffffff"))
 
     def __init__(self, win: "BrowserWindow"):
@@ -8949,7 +8083,7 @@ class SuggestionDelegate(QStyledItemDelegate):
         rect = option.rect.adjusted(2, 1, -2, -1)
         if option.state & QStyle.StateFlag.State_Selected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(185, 163, 255, 60))
+            painter.setBrush(QColor(255, 255, 255, 40))
             painter.drawRoundedRect(QRectF(rect), 4, 4)
         elif option.state & QStyle.StateFlag.State_MouseOver:
             painter.setPen(Qt.PenStyle.NoPen)
@@ -8969,7 +8103,7 @@ class SuggestionDelegate(QStyledItemDelegate):
             second_color = P.TEXT_3
         else:
             first, second = (title or url), (f" — {url}" if title else "")
-            second_color = P.ACCENT
+            second_color = P.TEXT_2
         first = metrics.elidedText(first, Qt.TextElideMode.ElideRight, int(available * (0.6 if second else 1)))
         painter.setPen(QColor(P.TEXT))
         text_rect = QRect(x, rect.top(), available, rect.height())
@@ -9162,14 +8296,15 @@ class Panel(QFrame):
         painter.end()
         super().paintEvent(event)
 
-    def popup_at(self, anchor: QWidget) -> None:
+    def popup_at(self, anchor: QWidget, focus: bool = True) -> None:
         self._anchor = anchor
         self.adjustSize()
         self.reposition()
         self.show()
         if self.pinned:
             self.raise_()
-            self.setFocus()
+            if focus:
+                self.setFocus()
         else:
             self.activateWindow()
         self._glide(True)
@@ -9196,10 +8331,17 @@ class Panel(QFrame):
         step(motion.startValue())
         motion.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
+    def hand_back_focus(self) -> None:
+        """A pinned panel that holds the keyboard gives it to the page before it goes. Hidden with it, the panel gave
+        it to the address bar, which selects the address for the next key; disabled with it, to no widget."""
+        if self.isAncestorOf(QApplication.focusWidget()) and (tab := self.window().current_tab()) is not None:
+            tab.view.setFocus()
+
     def closeEvent(self, event) -> None:
         if self.pinned and not self.leaving and self.isVisible():
             event.ignore()
             self.leaving = True
+            self.hand_back_focus()
             self.setEnabled(False)
             self._glide(False, self.close)
             return
@@ -9288,7 +8430,8 @@ class StatusBubble(QLabel):
 
 
 class LoadingBar(QWidget):
-    """A thin accent-coloured progress line under the toolbars."""
+    """A thin progress line under the toolbars. It lies on the page, so it is a middle grey: the accent's white did not
+    show on a white page."""
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -9312,11 +8455,9 @@ class LoadingBar(QWidget):
     def paintEvent(self, _event) -> None:
         self.shown += (clamp(max(self.progress, 8), 0, 100) - self.shown) * 0.33
         width = self.width() * self.shown / 100
-        backdrop = self.window().findChild(Backdrop)
-        colors = backdrop.glows if backdrop is not None else [QColor(P.ACCENT)] * 3
         gradient = QLinearGradient(0, 0, max(1.0, width), 0)
-        for stop, color in zip((0, 0.5, 1), colors):
-            gradient.setColorAt(stop, color)
+        gradient.setColorAt(0, QColor(P.TEXT_DISABLED))
+        gradient.setColorAt(1, QColor(P.TEXT_3))
         painter = QPainter(self)
         painter.fillRect(QRectF(0, 0, width, self.height()), gradient)
         sheen_x = (THROBBER.phase * 1.6 - 0.3) * max(width, 1)  # a light that runs along the line
@@ -9404,30 +8545,25 @@ class Toast(QFrame):
 
 
 class Backdrop(QWidget):
-    """The window's background: three soft glows of the theme's colours behind the chrome (Rex's wallpaper, Arc's
-    tinted frame). Drawn small and scaled up. Still: moving glows repainted the whole chrome 25 times a second."""
+    """The window's background: three soft grey lights behind the chrome, on near-black. Drawn small and scaled up.
+    Still: moving glows repainted the whole chrome 25 times a second."""
 
     SCALE = 8          # the glow image is this many times smaller than the window (it's a blur anyway)
+    GLOWS = ("#5a5a62", "#34343a", "#74747d")
 
-    def __init__(self, parent: QWidget, theme: tuple):
+    def __init__(self, parent: QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.image = QImage()
-        self.set_theme(theme)
-
-    def set_theme(self, theme: tuple) -> None:
-        self.base, self.glows = QColor(theme[0]), [QColor(c) for c in theme[1]]
         self._render()
-        self.update()
 
     def _render(self) -> None:
         w, h = max(8, self.width() // self.SCALE), max(8, self.height() // self.SCALE)
         image = QImage(w, h, QImage.Format.Format_RGB32)
-        image.fill(self.base)
+        image.fill(QColor(P.FRAME))
         painter = QPainter(image)
         painter.setPen(Qt.PenStyle.NoPen)
         top = min(h, 150 / self.SCALE)  # the glows stay around the chrome, so text over them keeps its contrast
-        for i, color in enumerate(self.glows):
+        for i, color in enumerate(self.GLOWS):
             x = w * (0.5 + 0.48 * math.sin(i * 2.1))
             y = top * (0.35 + 0.45 * math.sin(i * 1.3))
             radius = max(w * (0.42 - 0.05 * i), 6)
@@ -9583,10 +8719,10 @@ class DropZone(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setOpacity(self.opacity)
-        accent = QColor(P.ACCENT)
-        fill = QColor(accent)
+        outline = QColor(P.FOCUS)
+        fill = QColor(outline)
         fill.setAlpha(46)
-        painter.setPen(QPen(accent, 2))
+        painter.setPen(QPen(outline, 2))
         painter.setBrush(fill)
         painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 14, 14)
         label = "Open in split view"
@@ -9597,7 +8733,7 @@ class DropZone(QWidget):
         box = QRectF(painter.fontMetrics().boundingRect(label)).adjusted(-14, -8, 14, 8)
         box.moveCenter(rect.center())
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(accent)
+        painter.setBrush(QColor(P.ACCENT))
         painter.drawRoundedRect(box, box.height() / 2, box.height() / 2)
         painter.setPen(QColor(P.ON_ACCENT))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
@@ -9939,15 +9075,22 @@ class DownloadItem(QObject):
     changed = pyqtSignal()
     D = QWebEngineDownloadRequest.DownloadState
 
-    def __init__(self, request: QWebEngineDownloadRequest):
+    def __init__(self, request: QWebEngineDownloadRequest | None = None, path: Path | None = None):
+        """A download that runs, or with no request the finished file *path* of an earlier session."""
         super().__init__()
         self.request = request
-        self.path = Path(request.downloadDirectory()) / request.downloadFileName()
+        self.path = path or Path(request.downloadDirectory()) / request.downloadFileName()
         self.received = 0
         self.total = -1
-        self.state = request.state()
+        self.state = self.D.DownloadCompleted if request is None else request.state()
         self.started = time.monotonic()
         self.error = ""
+        if request is None:
+            try:
+                self.received = self.total = self.path.stat().st_size
+            except OSError:
+                pass
+            return
         request.receivedBytesChanged.connect(self._refresh)
         request.totalBytesChanged.connect(self._refresh)
         request.stateChanged.connect(self._refresh)
@@ -9998,24 +9141,37 @@ class DownloadItem(QObject):
             pass
 
 
+def file_icon(path: Path) -> QIcon:
+    """The system's icon for a file that is there (Finder's on a Mac), otherwise the plain file icon."""
+    found = QFileIconProvider().icon(QFileInfo(str(path))) if path.is_file() else QIcon()
+    return icon("file", P.TEXT_2) if found.isNull() else found
+
+
 class DownloadRow(QFrame):
+    """One download in the panel. A click opens the finished file, and a drag takes it out of the browser as a file:
+    onto a page that takes uploads, into a folder, into another app."""
+
     def __init__(self, item: DownloadItem, win: "BrowserWindow"):
         super().__init__()
         self.item = item
         self.win = win
+        self._pressed = False
+        self._done: bool | None = None
         self.setObjectName("DownloadRow")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 6, 6, 6)
         layout.setSpacing(10)
-        picture = QLabel()
-        picture.setPixmap(icon("file", P.TEXT_2).pixmap(QSize(22, 22)))
-        layout.addWidget(picture)
+        self.picture = QLabel()
+        layout.addWidget(self.picture)
         text = QVBoxLayout()
         text.setSpacing(3)
         self.name = tone_label(elide(item.path.name, 46), "heading")
         self.status = tone_label("", "dim")
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
+        keep = self.bar.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)
+        self.bar.setSizePolicy(keep)
         text.addWidget(self.name)
         text.addWidget(self.bar)
         text.addWidget(self.status)
@@ -10029,6 +9185,11 @@ class DownloadRow(QFrame):
 
     def refresh(self) -> None:
         item = self.item
+        done = item.state == DownloadItem.D.DownloadCompleted
+        if done != self._done:
+            self._done = done
+            self.picture.setPixmap((file_icon(item.path) if done else icon("file", P.TEXT_2)).pixmap(QSize(22, 22)))
+            self.setToolTip("Click to open. Drag it onto a page or into a folder." if done else "")
         self.status.setText(item.status_text())
         self.bar.setVisible(item.active)
         self.bar.setValue(int(item.fraction() * 1000))
@@ -10054,41 +9215,106 @@ class DownloadRow(QFrame):
             except RuntimeError:
                 pass
 
+    def mousePressEvent(self, event) -> None:
+        self._pressed = event.button() == Qt.MouseButton.LeftButton
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        """The drag starts when the pointer leaves the panel. The panel hides for the drag: started on the row, a
+        click with a small move ended as a drop of the file on the page under the panel."""
+        panel = self.parentWidget()
+        if (self._pressed and self.item.state == DownloadItem.D.DownloadCompleted
+                and not panel.rect().contains(panel.mapFromGlobal(event.globalPosition().toPoint()))
+                and self.item.path.is_file()):
+            self._pressed = False
+            self._drag_out()
+            return
+        super().mouseMoveEvent(event)
+
+    def _drag_out(self) -> None:
+        """The panel goes out of the way while the file is dragged, so every part of the page can take it. It comes
+        back when Qt reports no drop: a drop nowhere, and on a Mac a drop in another app too (QTBUG-128279)."""
+        panel = self.parentWidget()
+        drag = QDrag(self.window())
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(str(self.item.path))])
+        drag.setMimeData(data)
+        drag.setPixmap(file_icon(self.item.path).pixmap(QSize(32, 32)))
+        panel.hand_back_focus()
+        panel.hide()
+        dropped = drag.exec(Qt.DropAction.CopyAction) != Qt.DropAction.IgnoreAction
+        if not sip.isdeleted(panel):
+            panel.close() if dropped else panel.show()
+
     def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.item.state == DownloadItem.D.DownloadCompleted:
+        if (event.button() == Qt.MouseButton.LeftButton and self._pressed
+                and self.item.state == DownloadItem.D.DownloadCompleted):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.item.path)))
-            panel = self.window()
-            if isinstance(panel, Panel):
-                panel.close()
+            self.parentWidget().close()
+        self._pressed = False
         super().mouseReleaseEvent(event)
 
 
 class DownloadsPanel(Panel):
+    """Chrome's downloads bubble under the toolbar button: the latest downloads, those of earlier sessions too. It
+    stays open, while a download runs and after it, until a click somewhere else."""
+
     def __init__(self, win: "BrowserWindow"):
-        super().__init__(win)
+        super().__init__(win, pinned=True)
+        self.win = win
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 10, 8, 8)
         layout.setSpacing(4)
         layout.addWidget(tone_label("  Downloads", "title"))
-        items = list(reversed(win.downloads))[:12]
-        if not items:
-            empty = tone_label("No downloads for this session.", "dim")
-            empty.setContentsMargins(8, 12, 8, 12)
-            layout.addWidget(empty)
-        for item in items:
-            layout.addWidget(DownloadRow(item, win))
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(4)
+        layout.addLayout(self.rows)
         footer = QHBoxLayout()
         open_folder = make_button("Show Downloads Folder")
         open_folder.clicked.connect(lambda *_: (QDesktopServices.openUrl(QUrl.fromLocalFile(str(win.settings.downloads_dir()))), self.close()))
-        clear = make_button("Clear List")
-        clear.setEnabled(any(not i.active for i in win.downloads))
-        clear.clicked.connect(lambda *_: (win.clear_finished_downloads(), self.close()))
+        self.clear = make_button("Clear List")
+        self.clear.clicked.connect(lambda *_: win.clear_finished_downloads())
         footer.addWidget(open_folder)
         footer.addStretch(1)
-        footer.addWidget(clear)
+        footer.addWidget(self.clear)
         layout.addSpacing(4)
         layout.addLayout(footer)
         self.setFixedWidth(420)
+        self.fill()
+        QApplication.instance().installEventFilter(self)
+
+    def fill(self) -> None:
+        """The rows, made again: a download that starts while the panel is open comes in at the top. Each row is
+        shown here: a widget that a layout shows later does not count in the panel's new height. A short window
+        gets the latest rows that fit above the footer."""
+        while self.rows.count():
+            self._drop(0)
+        empty = tone_label("No downloads yet.", "dim")
+        empty.setContentsMargins(8, 12, 8, 12)
+        items = list(reversed(self.win.downloads))[:RECENT_DOWNLOADS]
+        for widget in [DownloadRow(item, self.win) for item in items] or [empty]:
+            self.rows.addWidget(widget)
+            widget.show()
+        while self.rows.count() > 1 and self.sizeHint().height() > self.win.content.height():
+            self._drop(self.rows.count() - 1)
+        self.clear.setEnabled(any(not i.active for i in self.win.downloads))
+        self.adjustSize()
+        self.reposition()
+
+    def _drop(self, index: int) -> None:
+        row = self.rows.takeAt(index).widget()
+        row.hide()
+        row.deleteLater()
+
+    def eventFilter(self, watched, event) -> bool:
+        """A press anywhere but on the panel and its button closes it. By position: a press that no widget of the
+        panel takes goes on to the window, and is still a press on the panel. Only a press from the window system:
+        Claude's clicks in a page come from sendEvent, and the owner did not make them."""
+        if event.type() == QEvent.Type.MouseButtonPress and event.spontaneous() and not self.leaving:
+            at, button = event.globalPosition().toPoint(), self.win.download_button
+            if not (self.rect().contains(self.mapFromGlobal(at)) or button.rect().contains(button.mapFromGlobal(at))):
+                self.close()
+        return super().eventFilter(watched, event)
 
 
 class DownloadButton(QToolButton):
@@ -10238,7 +9464,7 @@ class ExtensionPopup(Panel):
 
 
 class PrivacyScreen(QWidget):
-    """Covers a browser window - toolbars and all - with an opaque grey screen and the logo while Chrome 2 isn't the
+    """Covers a browser window - toolbars and all - with an opaque dark screen and the logo while Chrome 2 isn't the
     active application (another app in front, swiping between desktops, Mission Control, the app switcher), so what's
     on the pages doesn't show there. It follows the application's state, not the window's: Chrome 2's own dialogs,
     menus and panels don't set it off. Fades in, and goes at once when the app is active again; it never takes a click
@@ -10246,7 +9472,7 @@ class PrivacyScreen(QWidget):
 
     FADE_MS = 120
     DELAY_MS = 40  # an app that is inactive for less (a full-screen switch, a system prompt flashing by) isn't covered
-    COLOR = "#5f6368"
+    COLOR = "#161617"
     app_state = None  # the application's state as last announced (None: not yet - just started)
 
     @classmethod
@@ -10333,7 +9559,7 @@ class PrivacyScreen(QWidget):
         size = clamp(min(self.width(), self.height()) // 5, 48, 128)
         scale = self.devicePixelRatioF()
         if self._logo is None or self._logo.width() != round(size * scale):  # one image: fades as a whole
-            self._logo = logo_image(round(size * scale))
+            self._logo = logo_image(round(size * scale), svg=LOGO_MONO_SVG)
             self._logo.setDevicePixelRatio(scale)
         painter = QPainter(self)
         painter.setOpacity(self.opacity)
@@ -13520,7 +12746,7 @@ class AutofillDialog(QDialog):
         for index, (_key, title, icon_name) in enumerate(self.SECTIONS):
             button = QPushButton(icon(icon_name, P.TEXT_2), "  " + title)
             button.setCheckable(True)
-            button.setStyleSheet("QPushButton { text-align: left; padding: 8px 14px; background: transparent; }"
+            button.setStyleSheet(f"QPushButton {{ text-align: left; padding: 8px 14px; background: transparent; color: {P.TEXT}; }}"
                                  f"QPushButton:checked {{ background: {P.ACCENT_SOFT}; }}"
                                  "QPushButton:hover:!checked { background: rgba(251, 251, 254, 0.08); }")
             self.nav.addButton(button, index)
@@ -13943,7 +13169,7 @@ class BookmarksBar(QWidget):
 # The Anthropic SDK (and keyring, for the API key) are optional: everything else works without them, and the panel
 # says how to install them. Requests run on a worker thread; the browser tools run here, on the UI thread, and act
 # on the window's current tab with real (trusted) mouse and keyboard input.
-from PyQt6.QtGui import QImage, QInputMethodEvent, QKeyEvent  # (only the agent needs these)
+from PyQt6.QtGui import QImage, QInputMethodEvent, QKeyEvent, QTextCharFormat, QTextCursor, QTextDocument  # (only the agent needs these)
 from PyQt6.QtWidgets import QPlainTextEdit, QSpinBox
 
 AGENT_WORLD = PAGE_WORLD            # Claude's helpers, in autofill's isolated world: still out of the page's reach. Never
@@ -16171,18 +15397,18 @@ class AgentIndicator(QObject):
             edge = QWidget(tab)
             edge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             edge.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-            edge.setStyleSheet(f"background: {AGENT_ORANGE};")
+            edge.setStyleSheet(f"background: {P.FOCUS};")
             self.widgets.append(edge)
         pill = QFrame(tab)
         pill.setObjectName("AgentPill")
         pill.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        pill.setStyleSheet(f"#AgentPill {{ background: {P.PANEL}; border: 1px solid {AGENT_ORANGE}; border-radius: 16px; }}"
+        pill.setStyleSheet(f"#AgentPill {{ background: {P.PANEL}; border: 1px solid {P.ACCENT}; border-radius: 16px; }}"
                            f"QPushButton {{ padding: 3px 12px; min-width: 0; border-radius: 12px; }}")
         row = QHBoxLayout(pill)
         row.setContentsMargins(12, 4, 4, 4)
         row.setSpacing(8)
         mark = QLabel()
-        mark.setPixmap(icon("claude", AGENT_ORANGE).pixmap(QSize(16, 16)))
+        mark.setPixmap(icon("claude").pixmap(QSize(16, 16)))
         row.addWidget(mark)
         row.addWidget(QLabel("Claude is controlling this tab"))
         stop = make_button("Stop")
@@ -16264,7 +15490,7 @@ class AgentPanel(QFrame):
         self.setObjectName("AgentPanel")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setMinimumWidth(300)
-        self.restyle()
+        self.setStyleSheet(AGENT_PANEL_QSS % {name.lower(): value for name, value in vars(P).items() if name.isupper()})
         self.corners = [CardCorner(self, c) for c in (Qt.Corner.TopLeftCorner, Qt.Corner.TopRightCorner,
                                                       Qt.Corner.BottomLeftCorner, Qt.Corner.BottomRightCorner)]
         self.keys = AgentKeyStore(win.session_path.parent)
@@ -16285,7 +15511,7 @@ class AgentPanel(QFrame):
         row.setContentsMargins(10, 6, 6, 6)
         row.setSpacing(4)
         mark = QLabel()
-        mark.setPixmap(icon("claude", AGENT_ORANGE).pixmap(QSize(18, 18)))
+        mark.setPixmap(icon("claude").pixmap(QSize(18, 18)))
         row.addWidget(mark)
         row.addWidget(tone_label("Claude", "heading"))
         row.addSpacing(4)
@@ -16471,9 +15697,35 @@ class AgentPanel(QFrame):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         label.setText(text)
+        self._underline_links(label)
         label.setProperty("raw", text)
         self.column.insertWidget(self.column.count() - 1, label)
         return label
+
+    @staticmethod
+    def _underline_links(label: QLabel) -> None:
+        """Qt's Markdown gives a link the palette's Link colour and no line. That colour is the text's white, so the
+        line is what shows a link. The label makes its document when its size is asked for; a label of plain text has
+        none."""
+        label.sizeHint()
+        document = label.findChild(QTextDocument)
+        if document is None:
+            return
+        links, block = [], document.begin()
+        while block.isValid():
+            parts = block.begin()
+            while not parts.atEnd():
+                part = parts.fragment()
+                if part.charFormat().isAnchor():
+                    links.append((part.position(), part.length()))
+                parts += 1
+            block = block.next()
+        cursor, line = QTextCursor(document), QTextCharFormat()
+        line.setFontUnderline(True)
+        for start, length in links:
+            cursor.setPosition(start)
+            cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+            cursor.mergeCharFormat(line)
 
     def _open_link(self, link: str) -> None:
         url = QUrl(link)
@@ -16526,6 +15778,7 @@ class AgentPanel(QFrame):
             raw = label.property("raw") + text
             label.setProperty("raw", raw)
             label.setText(raw.strip())
+            self._underline_links(label)
             if kind == "text":
                 self.status.setText("Claude is writing…")
             return
@@ -16601,10 +15854,6 @@ class AgentPanel(QFrame):
         self._open = {"text": None, "thinking": None}
         self._show_hint()
         self.focus_input()
-
-    def restyle(self) -> None:
-        """(Again when the colour theme changes: its own style sheet has the theme's colours in it.)"""
-        self.setStyleSheet(AGENT_PANEL_QSS % {name.lower(): value for name, value in vars(P).items() if name.isupper()})
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -16684,7 +15933,9 @@ class BrowserWindow(QMainWindow):
         self.extensions = extensions
         self.session_path = session_path
         self.closed_tabs: list[dict] = []
-        self.downloads: list[DownloadItem] = []
+        self.downloads: list[DownloadItem] = [DownloadItem(path=Path(p)) for p in settings.get("recent_downloads")
+                                              if isinstance(p, str) and os.path.isfile(p)]
+        settings.set("recent_downloads", [str(i.path) for i in self.downloads])
         self.popups: set[PopupWindow] = set()
         self.certificate_exceptions: set[str] = set()
         self._closing = False
@@ -16706,10 +15957,9 @@ class BrowserWindow(QMainWindow):
         self._command_actions: list[QAction] = []
         self._last_session = ""
         self.setWindowTitle(APP_NAME)
-        self.setWindowIcon(icons().logo())
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
-        central = self.backdrop = Backdrop(self, theme_of(settings))
+        central = self.backdrop = Backdrop(self)
         self.setCentralWidget(central)
         column = QVBoxLayout(central)
         column.setContentsMargins(0, 0, 0, 0)
@@ -16837,8 +16087,7 @@ class BrowserWindow(QMainWindow):
         layout.addWidget(self.vpn_button)
         self._update_vpn_button()
         self.download_button = DownloadButton()
-        self.download_button.clicked.connect(lambda *_: self.show_downloads())
-        self.download_button.hide()
+        self.download_button.clicked.connect(lambda *_: self.show_downloads(toggle=True))
         layout.addWidget(self.download_button)
         self.extension_buttons = QHBoxLayout()
         self.extension_buttons.setSpacing(2)
@@ -16850,7 +16099,7 @@ class BrowserWindow(QMainWindow):
         self.extensions_button.setMenu(extensions_menu)
         layout.addWidget(self.extensions_button)
         self.agent_tip = f"Ask Claude to do something in the browser ({shortcut_text('Ctrl+Shift+E')})"
-        self.agent_button = tool_button(icon("claude", AGENT_ORANGE), self.agent_tip)
+        self.agent_button = tool_button(icon("claude"), self.agent_tip)
         self.agent_button.setCheckable(True)
         self.agent_button.clicked.connect(lambda *_: self.toggle_agent_panel())
         layout.addWidget(self.agent_button)
@@ -16920,7 +16169,7 @@ class BrowserWindow(QMainWindow):
         self.act_history = a("Show All History", self.show_history, ["Ctrl+Shift+H"] + ([] if mac else ["Ctrl+H"]))
         self.act_clear_data = a("Clear Recent History…", lambda: run_dialog(ClearDataDialog(self)),
                                 ["Ctrl+Shift+Backspace"] if mac else ["Ctrl+Shift+Del"])
-        self.act_downloads = a("Downloads", self.show_downloads, ["Ctrl+Shift+Y"])
+        self.act_downloads = a("Downloads", lambda: self.show_downloads(toggle=True), ["Ctrl+Shift+Y"])
         self.act_extensions = a("Extensions and Themes", self.show_extensions, ["Ctrl+Shift+A"])
         self.act_vpn = a("VPN / Proxy…", self.show_vpn_panel)
         self.act_passwords = a("Password Manager", lambda: self.show_autofill_settings("passwords"))
@@ -17969,23 +17218,13 @@ class BrowserWindow(QMainWindow):
 
     def _on_setting_changed(self, key: str) -> None:
         """foxglove://settings changes settings directly: the window follows the ones it shows."""
-        if key in ("ui_theme", "ui_custom"):  # (later: this runs inside foxglove://settings' request)
-            QTimer.singleShot(0, self.apply_theme)
-        elif key == "show_bookmarks_bar":
+        if key == "show_bookmarks_bar":
             self._sync_bookmarks_bar()
             self.act_bookmarks_bar.setChecked(bool(self.settings.get("show_bookmarks_bar")))
         elif key == "fullscreen_toolbar":
             self._sync_toolbar()
         elif key == "force_dark_pages":
             self.apply_force_dark()
-
-    def apply_theme(self) -> None:
-        theme = theme_of(self.settings)
-        apply_theme(theme[2], theme[0])
-        self.backdrop.set_theme(theme)
-        if self.agent_panel is not None and not sip.isdeleted(self.agent_panel):
-            self.agent_panel.restyle()
-        self.tab_bar.update()
 
     def toggle_fullscreen(self) -> None:
         if self._fullscreen_tab is not None:
@@ -18026,7 +17265,7 @@ class BrowserWindow(QMainWindow):
             if y <= 1 and 0 <= pointer.x() < self.width() or self.url_bar.hasFocus():
                 self._show_toolbar(True)
         elif (y > self.content.mapTo(self, QPoint(0, 0)).y() + 8 and not self.url_bar.hasFocus()
-              and QApplication.activePopupWidget() is None):
+              and QApplication.activePopupWidget() is None and self._downloads_panel() is None):
             self._show_toolbar(False)
 
     # ── navigation ──────────────────────────────────────────────────────────────────────
@@ -18191,7 +17430,7 @@ class BrowserWindow(QMainWindow):
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(185, 163, 255, 70))
+        painter.setBrush(QColor(255, 255, 255, 44))
         painter.drawRoundedRect(QRectF(0, 1 * scale, 46 * scale, 18 * scale), 9 * scale, 9 * scale)
         painter.setPen(QColor(P.TEXT))
         painter.setFont(font)
@@ -18632,35 +17871,51 @@ class BrowserWindow(QMainWindow):
         request.accept()
         item = DownloadItem(request)
         item.changed.connect(self._update_download_button)
-        self.downloads.append(item)
-        self.download_button.show()
+        self.downloads = [i for i in self.downloads if i.active or i.path != target] + [item]
         self._update_download_button()
-        if len(self.downloads) == 1 or not any(i.active for i in self.downloads[:-1]):
-            QTimer.singleShot(150, self.show_downloads)
+        QTimer.singleShot(150, self.show_downloads)
 
     def _update_download_button(self) -> None:
+        """The button's progress, and the finished files that the next session shows again."""
         active = [i for i in self.downloads if i.active]
+        panel = self._downloads_panel()
         if active:
             total = sum(i.total for i in active if i.total > 0)
             received = sum(i.received for i in active if i.total > 0)
             self.download_button.progress = received / total if total > 0 else 0.0
         else:
             if self.download_button.progress >= 0:
-                self.download_button.attention = True
+                self.download_button.attention = panel is None
             self.download_button.progress = -1.0
         self.download_button.update()
+        if panel is not None:
+            panel.clear.setEnabled(len(active) < len(self.downloads))
+        done = [str(i.path) for i in self.downloads if i.state == DownloadItem.D.DownloadCompleted]
+        self.settings.set("recent_downloads", done[-RECENT_DOWNLOADS:])
 
-    def show_downloads(self) -> None:
+    def _downloads_panel(self) -> "DownloadsPanel | None":
+        return next((p for p in self.findChildren(DownloadsPanel, options=Qt.FindChildOption.FindDirectChildrenOnly)
+                     if not p.leaving), None)
+
+    def show_downloads(self, toggle: bool = False) -> None:
+        """*toggle*: the button and the menu item, which close an open panel. Without it a download has started: an
+        open panel takes the new row, and the keyboard stays where it is."""
         self.download_button.attention = False
-        self.download_button.show()
         self.download_button.update()
-        panel = DownloadsPanel(self)
-        panel.popup_at(self.download_button if self.download_button.isVisible() else self.menu_button)
+        panel = self._downloads_panel()
+        if panel is not None:
+            panel.close() if toggle else panel.fill()
+            return
+        if self._fullscreen_tab is None and self.nav_bar.isHidden():
+            self._show_toolbar(True)
+        DownloadsPanel(self).popup_at(self.download_button, focus=toggle)
 
     def clear_finished_downloads(self) -> None:
         self.downloads = [i for i in self.downloads if i.active]
-        if not self.downloads:
-            self.download_button.hide()
+        self._update_download_button()
+        panel = self._downloads_panel()
+        if panel is not None:
+            panel.fill()
 
     # ── context menus ───────────────────────────────────────────────────────────────────
     def show_page_context_menu(self, tab: Tab, global_pos: QPoint) -> None:
@@ -18953,9 +18208,9 @@ class BrowserWindow(QMainWindow):
         """Clear history everywhere it lives: the database, closed tabs, back/forward lists and site icons."""
         self.history.clear()
         self.profile.clearAllVisitedLinks()
+        self.clear_finished_downloads()
         self.closed_tabs.clear()
         self.favicons.clear()
-        self.settings.set("ntp_hidden", [])  # (the most visited sites removed from the New Tab page: visited addresses too)
         for tab in self.tabs():
             if tab.pending is not None:
                 tab.pending.pop("history", None)
@@ -19847,7 +19102,6 @@ def main(argv: list[str] | None = None) -> int:
     CookieIndex.of(profile)  # before any page: it starts from the cookies saved last time
 
     settings = Settings(profile_dir / "settings.json")
-    apply_theme(theme_of(settings)[2], theme_of(settings)[0])
     favicons = FaviconCache(profile_dir / "favicons")
     bookmarks = BookmarkStore(profile_dir / "bookmarks.json", favicons)
     history = HistoryStore(profile_dir / "history.sqlite")
@@ -19865,7 +19119,7 @@ def main(argv: list[str] | None = None) -> int:
         web_settings.setAttribute(attribute.BackForwardCacheEnabled, True)
 
     settings_page = SettingsPage(settings, vpn.label if vpn else "", app)
-    pages = InternalPages(NewTabPage(settings, history, favicons, app), app, settings_page)
+    pages = InternalPages(lambda: newtab_html(settings), app, settings_page)
     profile.installUrlSchemeHandler(b"foxglove", pages)
     extensions = ExtensionsController(profile, profile_dir / "extensions.json", profile_dir / "extension-staging", user_agent)
     if vpn is not None:

@@ -436,12 +436,6 @@ def test_claudes_clicks_dont_open_other_apps(fg, window, server):
 # ══════════════════════════════════════════════════════════════════════════════════════════
 #  Small fixes: SEC-N1, SEC-I1, R1-5, R1-6, R1-7
 # ══════════════════════════════════════════════════════════════════════════════════════════
-def test_clearing_history_forgets_hidden_new_tab_sites(window):
-    window.settings.set("ntp_hidden", ["https://very-private.example/"])
-    window.clear_history_traces()
-    assert window.settings.get("ntp_hidden") == []
-
-
 def parse_exec(value: str) -> list[str]:
     """A .desktop Exec value as a launcher reads it (desktop entry spec): string escapes, then quoting, then field codes."""
     unescaped, i = "", 0
@@ -535,27 +529,6 @@ def test_page_full_screen_hides_claudes_panel(window):
     window._on_fullscreen_request(tab, FullscreenRequest(True))
     window._on_fullscreen_request(tab, FullscreenRequest(False))
     assert not panel.isVisible()
-
-
-def test_new_tab_page_can_restore_default_shortcuts(fg, window, harness):
-    harness.profile.removeUrlSchemeHandler(harness.pages_handler)
-    service = fg.NewTabPage(window.settings, window.history, window.favicons, harness.profile)
-    harness.profile.installUrlSchemeHandler(b"foxglove", fg.InternalPages(service, harness.profile))
-    settings = window.settings
-    settings.set("ntp_shortcuts", [{"title": "A", "url": "https://a.example/"}, {"title": "B", "url": "https://b.example/"}])
-    settings.set("ntp_shortcuts_edited", True)
-    tab = window.current_tab()
-    assert load(tab.page, "foxglove://newtab")
-    page = tab.page
-    poll_js(page, "document.querySelectorAll('#tiles a.tile').length === 2")
-    run_js(page, "document.querySelectorAll('#tiles a.tile .tile-action')[1].click(); 1")
-    run_js(page, "document.getElementById('menu-remove').click(); 1")
-    wait_until(lambda: len(settings.get("ntp_shortcuts")) == 1)
-    assert poll_js(page, "!document.getElementById('toast-restore').hidden")
-    assert run_js(page, "document.getElementById('toast-restore').textContent") == "Restore default shortcuts"
-    run_js(page, "document.getElementById('toast-restore').click(); 1")
-    wait_until(lambda: settings.get("ntp_shortcuts_edited") is False)
-    assert settings.get("ntp_shortcuts") == []
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════

@@ -1,0 +1,65 @@
+name: WebGPU probe (experiment)
+
+on:
+  push:
+    branches: [claude/jolly-johnson-xkwgmc]
+    paths:
+      - ".github/workflows/engine-dawn-probe.yml"
+      - "ci/dawn/webgpu_check.py"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Can ${{ matrix.runner }} prove WebGPU? (the published engine and two real Chromes)
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: /bin/bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: python.org Python 3.14 (like the owner's)
+        run: /bin/bash tools/engine/ci_python_org.sh latest
+
+      - name: Install the published engine as the owner does
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install-engine.sh" https://github.com/dli-29/chrome2/releases/download/engine-qt6.11.2-arm64/install-engine.sh
+          CHROME2_ENGINE_TAG=engine-qt6.11.2-arm64 /bin/bash "$RUNNER_TEMP/install-engine.sh"
+
+      - name: Chrome for Testing 140 (the engine's Chromium version)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/140.0.7339.207/mac-arm64/chrome-mac-arm64.zip
+          unzip -q "$RUNNER_TEMP/cft.zip" -d "$RUNNER_TEMP"
+          xattr -cr "$RUNNER_TEMP/chrome-mac-arm64" || true
+
+      - name: WebGPU in the engine (no adapter is expected) and in the two Chromes
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          sw_vers
+          system_profiler SPDisplaysDataType || true
+          status=0
+          "$HOME/chrome2-env/bin/python3" ci/dawn/webgpu_check.py --out "$RUNNER_TEMP/logs/webgpu" \
+            --chrome "$RUNNER_TEMP/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
+            --chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" 2>&1 | tee "$RUNNER_TEMP/logs/webgpu.log" || status=$?
+          {
+            echo "### ${{ matrix.runner }}: the check ended with $status"
+            echo '```'
+            grep -E '^---- |control verdict|requestAdapter|grab control|WEBGPU CHECK' "$RUNNER_TEMP/logs/webgpu.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: webgpu-probe-${{ matrix.runner }}
+          path: ${{ runner.temp }}/logs/
+          retention-days: 14

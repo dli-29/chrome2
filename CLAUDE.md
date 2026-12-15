@@ -10,6 +10,7 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   module, `qapp`, `harness`, `window` = a real BrowserWindow), helpers in `tests/helpers.py`.
 - `tools/install-engine.sh`, `tools/engine/` - build/install of the codec-enabled engine (see below).
 - `.github/workflows/engine.yml` - GitHub Actions job that builds, tests and publishes that engine.
+- `ci/dawn/`, `.github/workflows/engine-dawn*.yml` - the experiment that builds an engine with WebGPU (see below).
 
 ## Main parts of foxglove.py
 - Branding: `APP_NAME = "Chrome 2"`, but internal names stay `Foxglove`/`foxglove`: `DATA_NAME` (data folder
@@ -114,6 +115,28 @@ publishes it as the GitHub Release `engine-arm64`. The user installs it with no 
 ```
 and runs `~/chrome2-env/bin/python3 ~/Desktop/temp/foxglove.py`. The repo must be public for the free macOS runners
 and anonymous downloads.
+
+## The WebGPU engine (experiment, not released)
+Qt WebEngine has no WebGPU: every version builds Chromium with `use_dawn=false`, so `navigator.gpu` is there but
+`requestAdapter()` gives null, and no switch can change that (the Dawn code is not in the binary). Sites that need
+WebGPU (the chess site Take Take Take) show "your browser can't use the graphics card". The experiment builds
+QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS runners and will swap only
+`QtWebEngineCore.framework` into the published 6.11.2 engine.
+- `engine-dawn.yml` chains six jobs of `engine-dawn-stage.yml` (a job ends after 6 hours; the build needs more).
+  Each job unpacks the newest `dawn-state-<KEY>-*` artifact to `/Users/runner/work/dawn`, runs `ci/dawn/stage.sh`
+  and packs the folder again. Ninja goes on only if paths and mtimes are equal, so: the same Xcode (26.3), the same
+  Python (3.13.17), `tar --format pax`. Change `KEY` in the stage workflow to start from nothing.
+- The Qt that it builds against is the published engine's own: Homebrew's 6.11.2 bottles by digest
+  (`relocate_qt.py`) and the engine bundle's `lib/`. Homebrew itself is at a later Qt now.
+- `ci/dawn/patches` (all `-p1` from the qtwebengine root): `use_dawn=true` on macOS; Dawn without Skia Graphite
+  (Qt keeps `skia_use_dawn=false`); the order of two entries in Dawn's toggle table. `apply_patches.sh` runs in
+  every job: a new patch recompiles only what it touches. A push during a build waits (cancel the old run by hand).
+- `webgpu_check.py` is the test (adapter, device, triangle read back, canvas in the grabbed view), with real
+  Chromes as the control; `engine-dawn-probe.yml` runs it with the published engine.
+- The workflows run only on pushes to the experiment branch. Nothing of this may go under `tools/**` or into
+  `engine.yml`: a push there on the default branch builds and publishes `engine-arm64` from today's Homebrew.
+- Qt calls WebGPU unsupported, and this Chromium pin lacks later Dawn security fixes: a result must be a separate
+  opt-in release, never `engine-arm64`.
 
 ## User's machine (for instructions)
 - `foxglove.py` lives at `~/Desktop/temp/foxglove.py`. They don't use git: after a change, send them the updated

@@ -1,0 +1,21 @@
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -385,7 +385,6 @@
+             toolkit_views=false
+             pdf_use_skia=true
+             use_cups=false
+-            use_dawn=false
+             skia_use_dawn=false
+             dawn_use_built_dxc=false
+             use_static_angle=true
+@@ -602,7 +601,10 @@
+             list(APPEND gnArgArg
+                 use_external_popup_menu=false
+                 skia_use_metal=false
++                use_dawn=true
+             )
++        else()
++            list(APPEND gnArgArg use_dawn=false)
+         endif()
+ 
+         if(WIN32)

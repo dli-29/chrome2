@@ -144,9 +144,11 @@ QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS r
   folder `Chrome2 Engine WebGPU`, the environment `~/chrome2-webgpu-env`), so the one-line command and
   `--uninstall` leave the normal engine as it is. The test installs the normal engine and then the WebGPU engine
   with that installer, passes only if `webgpu_check.py` ends with 0 in a real window, and then removes the WebGPU
-  engine again.
+  engine again. Repack and test run on macOS 26, the owner's version: GitHub often has no free `macos-15` runner
+  for hours, and the owner does not need macOS 15 (the same framework passed this test on `macos-15` once, run
+  49754554240).
 - The `publish` job of that workflow (the owner approved it) makes the prerelease `engine-webgpu-arm64` after
-  both tests passed. A version is published once: a new build needs a new `VERSION` in the workflow. The owner
+  the test passed. A version is published once: a new build needs a new `VERSION` in the workflow. The owner
   starts Chrome 2 on it with `~/chrome2-webgpu-env/bin/python3 ~/Desktop/temp/foxglove.py`; `~/chrome2-env` stays
   the normal engine.
 - The workflows run only on pushes to the experiment branch. Nothing of this may go under `tools/**` or into

@@ -22,7 +22,7 @@ jobs:
   repack:
     name: The published engine with the new QtWebEngineCore
     if: ${{ !cancelled() }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     defaults:
       run:
@@ -86,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-26]
+        runner: [macos-26]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:

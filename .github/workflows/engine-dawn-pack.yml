@@ -16,6 +16,7 @@ permissions:
 env:
   VERSION: 6.11.2-webgpu1
   BASE_TAG: engine-qt6.11.2-arm64
+  TAG: engine-webgpu-arm64
 
 jobs:
   repack:
@@ -131,9 +132,10 @@ jobs:
           export HOME="$FAKE_HOME"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/install-engine.sh" "https://github.com/$GITHUB_REPOSITORY/releases/download/$BASE_TAG/install-engine.sh"
           CHROME2_ENGINE_TAG="$BASE_TAG" CHROME2_SKIP_PIP=1 /bin/bash "$RUNNER_TEMP/install-engine.sh" 2>&1 | tee "$RUNNER_TEMP/logs/install-normal.log"
-          CHROME2_ENGINE_BASE_URL="file://$GITHUB_WORKSPACE/dist" CHROME2_ENGINE_HOME="$WEBGPU_HOME" CHROME2_VENV="$HOME/chrome2-webgpu-env" \
-            /bin/bash "$RUNNER_TEMP/install-engine.sh" 2>&1 | tee "$RUNNER_TEMP/logs/install-webgpu.log"
+          CHROME2_ENGINE_BASE_URL="file://$GITHUB_WORKSPACE/dist" /bin/bash -c "$(cat dist/install-engine.sh)" 2>&1 | tee "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "Engine $VERSION:" "$RUNNER_TEMP/logs/install-webgpu.log"
+          grep -q "chrome2-webgpu-env/bin/python3 ~/Desktop/temp/foxglove.py" "$RUNNER_TEMP/logs/install-webgpu.log"
+          if grep -q -- "--install-app" "$RUNNER_TEMP/logs/install-webgpu.log"; then exit 1; fi
           grep -q "H.264: supported" "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "AAC: supported" "$RUNNER_TEMP/logs/install-webgpu.log"
           test -d "$WEBGPU_HOME/$VERSION"
@@ -198,6 +200,16 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      - name: (e) The remove command takes the WebGPU engine and leaves the normal one
+        run: |
+          export HOME="$FAKE_HOME"
+          for _ in $(seq 30); do pgrep -f "$WEBGPU_HOME/" > /dev/null || break; sleep 1; done
+          /bin/bash -c "$(cat dist/install-engine.sh)" install-engine --uninstall 2>&1 | tee "$RUNNER_TEMP/logs/uninstall-webgpu.log"
+          test ! -e "$WEBGPU_HOME"
+          test ! -e "$HOME/chrome2-webgpu-env"
+          test -d "$HOME/Library/Application Support/Chrome2 Engine/6.11.2-b6"
+          "$NORMAL_PY" -c "from PyQt6 import QtWebEngineCore; print('the normal engine loads, Chromium', QtWebEngineCore.qWebEngineChromiumVersion())"
+
       - name: Restore Homebrew
         if: always()
         run: /bin/bash tools/engine/ci_homebrew.sh restore
@@ -208,3 +220,69 @@ jobs:
           name: webgpu-test-${{ matrix.runner }}
           path: ${{ runner.temp }}/logs/
           retention-days: 14
+
+  publish:
+    name: Publish the prerelease engine-webgpu-arm64 (a version is published once)
+    needs: [repack, test]
+    if: ${{ !cancelled() && needs.test.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: engine-webgpu-publish
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: engine-webgpu
+          path: dist
+
+      - name: Publish
+        working-directory: dist
+        run: |
+          name="chrome2-engine-arm64-$VERSION.tar.gz"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          case $TAG in engine-webgpu-*) ;; *) echo "::error::$TAG is not a WebGPU release"; exit 1 ;; esac
+          sha256sum -c "$name.sha256"
+          [ "$(jq -r .version chrome2-engine-manifest.json)" = "$VERSION" ]
+          [ "$(jq -r .tarball chrome2-engine-manifest.json)" = "$name" ]
+          grep -q "^DEFAULT_ENGINE_TAG=\"$TAG\"" install-engine.sh
+          published=""
+          if gh release view "$TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets" 2> "$RUNNER_TEMP/error"; then
+            if grep -qx chrome2-engine-manifest.json "$RUNNER_TEMP/assets"; then
+              published=$(curl -fsSL --retry 5 --retry-all-errors "$url/chrome2-engine-manifest.json" | jq -r .version)
+            fi
+          elif grep -q "release not found" "$RUNNER_TEMP/error"; then
+            gh release create "$TAG" --prerelease --target "$GITHUB_REF_NAME" \
+              --title "Chrome 2 engine with WebGPU (experiment)" --notes-file release-notes.md
+          else
+            cat "$RUNNER_TEMP/error"
+            exit 1
+          fi
+          if [ "$published" = "$VERSION" ]; then
+            echo "The release $TAG already holds the engine $VERSION: nothing was published. A new build needs a new VERSION." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$(printf '%s\n' "$published" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            echo "::error::the release $TAG holds the later engine $published"
+            exit 1
+          fi
+          gh release upload "$TAG" "$name" "$name.sha256" install-engine.sh --clobber
+          gh release upload "$TAG" chrome2-engine-manifest.json --clobber
+          [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true ]
+          for file in "$name" "$name.sha256" install-engine.sh chrome2-engine-manifest.json; do
+            curl -fsSL --retry 5 --retry-all-errors "$url/$file" | cmp - "$file"
+          done
+          {
+            echo "Published the engine $VERSION as the prerelease $TAG. Install:"
+            echo '```'
+            echo "/bin/bash -c \"\$(curl -fsSL $url/install-engine.sh)\""
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

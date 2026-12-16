@@ -53,4 +53,7 @@ jobs:
       ${{ !cancelled() && (needs.s1.outputs.status == 'done' || needs.s2.outputs.status == 'done'
       || needs.s3.outputs.status == 'done' || needs.s4.outputs.status == 'done'
       || needs.s5.outputs.status == 'done' || needs.s6.outputs.status == 'done') }}
+    permissions:
+      contents: write
+      actions: read
     uses: ./.github/workflows/engine-dawn-pack.yml

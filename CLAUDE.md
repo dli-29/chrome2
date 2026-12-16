@@ -116,11 +116,11 @@ publishes it as the GitHub Release `engine-arm64`. The user installs it with no 
 and runs `~/chrome2-env/bin/python3 ~/Desktop/temp/foxglove.py`. The repo must be public for the free macOS runners
 and anonymous downloads.
 
-## The WebGPU engine (experiment, not released)
+## The WebGPU engine (experiment, the prerelease `engine-webgpu-arm64`)
 Qt WebEngine has no WebGPU: every version builds Chromium with `use_dawn=false`, so `navigator.gpu` is there but
 `requestAdapter()` gives null, and no switch can change that (the Dawn code is not in the binary). Sites that need
 WebGPU (the chess site Take Take Take) show "your browser can't use the graphics card". The experiment builds
-QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS runners and will swap only
+QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS runners and swaps only
 `QtWebEngineCore.framework` into the published 6.11.2 engine.
 - `engine-dawn.yml` chains six jobs of `engine-dawn-stage.yml` (a job ends after 6 hours; the build needs more).
   Each job unpacks the newest `dawn-state-<KEY>-*` artifact to `/Users/runner/work/dawn`, runs `ci/dawn/stage.sh`
@@ -140,8 +140,15 @@ QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS r
   `repack.py`, `webgpu_check.py` or itself (it takes the newest `dawn-engine-core-*` artifact, so a repack fix
   costs minutes, not a build). `repack.py` puts the new framework into the 6.11.2-b6 tarball and gives each new
   binary the load commands of the published one; it imports `tools/engine/build_bundle.py` and never changes it.
-  The test installs the normal engine and the WebGPU engine side by side (`CHROME2_ENGINE_HOME`, `CHROME2_VENV`)
-  and passes only if `webgpu_check.py` ends with 0 in a real window. There is no publish job: the owner decides.
+  It also writes the release's `install-engine.sh`: `tools/install-engine.sh` with other defaults (the engine
+  folder `Chrome2 Engine WebGPU`, the environment `~/chrome2-webgpu-env`), so the one-line command and
+  `--uninstall` leave the normal engine as it is. The test installs the normal engine and then the WebGPU engine
+  with that installer, passes only if `webgpu_check.py` ends with 0 in a real window, and then removes the WebGPU
+  engine again.
+- The `publish` job of that workflow (the owner approved it) makes the prerelease `engine-webgpu-arm64` after
+  both tests passed. A version is published once: a new build needs a new `VERSION` in the workflow. The owner
+  starts Chrome 2 on it with `~/chrome2-webgpu-env/bin/python3 ~/Desktop/temp/foxglove.py`; `~/chrome2-env` stays
+  the normal engine.
 - The workflows run only on pushes to the experiment branch. Nothing of this may go under `tools/**` or into
   `engine.yml`: a push there on the default branch builds and publishes `engine-arm64` from today's Homebrew.
 - Qt calls WebGPU unsupported, and this Chromium pin lacks later Dawn security fixes: a result must be a separate

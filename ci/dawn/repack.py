@@ -2,7 +2,8 @@
 """repack.py CORE_PREFIX BASE_TARBALL OUT VERSION [CHECK_SCRIPT]
 
 The published engine 6.11.2-b6 with the QtWebEngineCore.framework of the WebGPU build (CORE_PREFIX/lib holds it):
-OUT gets the tarball, its .sha256 and the release manifest, the three files that install-engine.sh reads.
+OUT gets the tarball, its .sha256 and the release manifest (the three files that install-engine.sh reads), the
+installer of the release engine-webgpu-arm64 and the text of that release.
 
 Each new Mach-O file gets the install id, the dependency names and the LC_RPATHs of the published file at the
 same place, so the layout rules stay those of tools/engine/build_bundle.py. That module is imported, never
@@ -11,6 +12,11 @@ changed: a push under tools/ starts engine.yml, which publishes the normal engin
 The repack stops when the new framework lacks a file of the published one, has a Mach-O file with no published
 counterpart, needs a library that the published file does not load, needs a later macOS, or has no Dawn in it.
 CHECK_SCRIPT (webgpu_check.py) goes into the bundle as the module chrome2_webgpu_check.
+
+The installer is tools/install-engine.sh with other defaults: the release engine-webgpu-arm64, the engine folder
+"Chrome2 Engine WebGPU" and the environment ~/chrome2-webgpu-env. The one-line command then leaves the normal
+engine and ~/chrome2-env as they are, and --uninstall removes only the WebGPU engine. Each edit names how many
+times its text is in the installer: another count stops the repack.
 """
 from __future__ import annotations
 
@@ -33,6 +39,52 @@ DAWN_MARK = b"lazy_clear_resource_on_first_use"
 NOTE = ("QtWebEngineCore.framework is built from qtwebengine-everywhere-src-6.11.2 with use_dawn=true (WebGPU) and "
         "the patches in ci/dawn/patches of github.com/dli-29/chrome2. Every other file is the engine " + BASE_VERSION
         + ". Qt does not support WebGPU in Qt WebEngine, and this Chromium lacks later Dawn security fixes.")
+
+INSTALLER = Path(__file__).resolve().parents[2] / "tools" / "install-engine.sh"
+INSTALLER_EDITS = (
+    ('"engine-arm64"', f'"{TAG}"', 2),
+    ("download/engine-arm64/", f"download/{TAG}/", 1),
+    ("chrome2-env", "chrome2-webgpu-env", 3),
+    ("foxglove-env", "chrome2-env", 7),
+    ("Chrome2 Engine", "Chrome2 Engine WebGPU", 2),
+    ("Back to the old engine", "Back to the normal engine", 1),
+    ('with H.264 and AAC."', 'with H.264, AAC and WebGPU (an experiment)."', 1),
+    ("Dock app: run once   $start --install-app   so it uses the new engine too.",
+     "The Dock app stays on the normal engine. Use this engine for the sites that need the graphics card.", 1),
+    ("a specific release, e.g. engine-qt6.11.2-arm64;\n# the default, engine-arm64, is always the newest",
+     f"another release;\n# the default is {TAG}", 1),
+)
+COMMAND = f'/bin/bash -c "$(curl -fsSL https://github.com/dli-29/chrome2/releases/download/{TAG}/install-engine.sh)"'
+RELEASE_NOTES = f"""An experiment: the Chrome 2 engine {BASE_VERSION} with WebGPU, for sites that need the graphics card.
+
+{NOTE} Use it for the sites that need it. The normal engine is the release `engine-arm64`.
+
+Install (no admin password; the normal engine and `~/chrome2-env` stay as they are):
+
+    {COMMAND}
+
+Start Chrome 2 with it:
+
+    ~/chrome2-webgpu-env/bin/python3 ~/Desktop/temp/foxglove.py
+
+Start Chrome 2 with the normal engine:
+
+    ~/chrome2-env/bin/python3 ~/Desktop/temp/foxglove.py
+
+Remove the WebGPU engine:
+
+    {COMMAND} install-engine --uninstall
+"""
+
+
+def write_installer(target: Path) -> None:
+    text = INSTALLER.read_text(encoding="utf-8")
+    for old, new, count in INSTALLER_EDITS:
+        if text.count(old) != count:
+            raise SystemExit(f"error: {INSTALLER} has {old!r} {text.count(old)} times, the edit expects {count}")
+        text = text.replace(old, new)
+    target.write_text(text, encoding="utf-8")
+    os.chmod(target, 0o755)
 
 
 def tree(root: Path) -> set[str]:
@@ -155,6 +207,8 @@ def main() -> int:
     release = dict(manifest, tarball=name, tarball_sha256=digest, tarball_bytes=(out / name).stat().st_size)
     release.pop("tarball_alias", None)
     (out / bb.RELEASE_MANIFEST).write_text(json.dumps(release, indent=2) + "\n", encoding="utf-8")
+    write_installer(out / "install-engine.sh")
+    (out / "release-notes.md").write_text(RELEASE_NOTES, encoding="utf-8")
     shutil.rmtree(work)
     bb.log(f"{name}: {(out / name).stat().st_size / 1e6:.1f} MB, sha256 {digest}")
     return 0

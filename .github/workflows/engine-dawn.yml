@@ -8,6 +8,7 @@ on:
       - ".github/workflows/engine-dawn-stage.yml"
       - "ci/dawn/**"
       - "!ci/dawn/webgpu_check.py"
+      - "!ci/dawn/repack.py"
 
 permissions:
   contents: read
@@ -46,3 +47,10 @@ jobs:
     if: needs.s5.outputs.status == 'running'
     uses: ./.github/workflows/engine-dawn-stage.yml
     with: {stage: 6}
+  pack:
+    needs: [s1, s2, s3, s4, s5, s6]
+    if: >-
+      ${{ !cancelled() && (needs.s1.outputs.status == 'done' || needs.s2.outputs.status == 'done'
+      || needs.s3.outputs.status == 'done' || needs.s4.outputs.status == 'done'
+      || needs.s5.outputs.status == 'done' || needs.s6.outputs.status == 'done') }}
+    uses: ./.github/workflows/engine-dawn-pack.yml

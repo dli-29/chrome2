@@ -136,6 +136,12 @@ QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS r
   jobs, the state is safe.
 - `webgpu_check.py` is the test (adapter, device, triangle read back, canvas in the grabbed view), with real
   Chromes as the control; `engine-dawn-probe.yml` runs it with the published engine.
+- `engine-dawn-pack.yml` is the last job of the chain when the build is done, and it runs alone on a push to
+  `repack.py`, `webgpu_check.py` or itself (it takes the newest `dawn-engine-core-*` artifact, so a repack fix
+  costs minutes, not a build). `repack.py` puts the new framework into the 6.11.2-b6 tarball and gives each new
+  binary the load commands of the published one; it imports `tools/engine/build_bundle.py` and never changes it.
+  The test installs the normal engine and the WebGPU engine side by side (`CHROME2_ENGINE_HOME`, `CHROME2_VENV`)
+  and passes only if `webgpu_check.py` ends with 0 in a real window. There is no publish job: the owner decides.
 - The workflows run only on pushes to the experiment branch. Nothing of this may go under `tools/**` or into
   `engine.yml`: a push there on the default branch builds and publishes `engine-arm64` from today's Homebrew.
 - Qt calls WebGPU unsupported, and this Chromium pin lacks later Dawn security fixes: a result must be a separate

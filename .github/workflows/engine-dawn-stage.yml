@@ -105,7 +105,7 @@ jobs:
           retention-days: 14
 
       - uses: actions/upload-artifact@v7.0.2
-        if: steps.build.outputs.status == 'done'
+        if: ${{ !cancelled() && steps.build.outputs.status == 'done' }}
         with:
           name: dawn-engine-core-${{ github.run_id }}
           path: /Users/runner/work/dawn/dawn-engine-core.tar.gz

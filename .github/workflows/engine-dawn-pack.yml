@@ -1,0 +1,210 @@
+name: WebGPU engine, pack and test (experiment)
+
+on:
+  workflow_call:
+  push:
+    branches: [claude/jolly-johnson-xkwgmc]
+    paths:
+      - ".github/workflows/engine-dawn-pack.yml"
+      - "ci/dawn/repack.py"
+      - "ci/dawn/webgpu_check.py"
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  VERSION: 6.11.2-webgpu1
+  BASE_TAG: engine-qt6.11.2-arm64
+
+jobs:
+  repack:
+    name: The published engine with the new QtWebEngineCore
+    if: ${{ !cancelled() }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: /bin/bash --noprofile --norc -euo pipefail {0}
+    outputs:
+      have: ${{ steps.core.outputs.name != '' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13.17"
+
+      - name: Newest built QtWebEngineCore (of this run or of an earlier one)
+        id: core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          filter='[.[].artifacts[] | select(.expired | not) | select(.name | startswith("dawn-engine-core-")) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | if . then "run_id=\(.workflow_run.id)\nname=\(.name)\nsha=\(.workflow_run.head_sha)" else empty end'
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -r "$filter" | tee -a "$GITHUB_OUTPUT"
+          if ! grep -q '^name=' "$GITHUB_OUTPUT"; then
+            echo "::warning::no built QtWebEngineCore yet: nothing was packed or tested"
+            echo "No built QtWebEngineCore yet: nothing was packed or tested." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/download-artifact@v8.0.2
+        if: steps.core.outputs.name != ''
+        with:
+          name: ${{ steps.core.outputs.name }}
+          run-id: ${{ steps.core.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/core
+
+      - name: Repack
+        if: steps.core.outputs.name != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/prefix" dist
+          tar -xzf "$RUNNER_TEMP/core/dawn-engine-core.tar.gz" -C "$RUNNER_TEMP/prefix"
+          (cd "$RUNNER_TEMP/prefix" && find . -not -type d -not -path '*/Headers/*' -not -path '*/qtwebengine_locales/*' | sort)
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/base.tar.gz" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$BASE_TAG/chrome2-engine-arm64-6.11.2-b6.tar.gz"
+          python3 ci/dawn/repack.py "$RUNNER_TEMP/prefix" "$RUNNER_TEMP/base.tar.gz" dist "$VERSION" ci/dawn/webgpu_check.py
+          ls -la dist
+          echo "Packed ${{ steps.core.outputs.name }} (built from ${{ steps.core.outputs.sha }}) as the engine $VERSION." >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: steps.core.outputs.name != ''
+        with:
+          name: engine-webgpu
+          path: dist/
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+
+  test:
+    name: Test (${{ matrix.runner }}, python.org Python, Homebrew hidden)
+    needs: repack
+    if: ${{ !cancelled() && needs.repack.result == 'success' && needs.repack.outputs.have == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: /bin/bash --noprofile --norc -euo pipefail {0}
+    env:
+      FAKE_HOME: /Users/runner/Fake Home
+      PYORG: /Library/Frameworks/Python.framework/Versions/3.14/bin/python3.14
+      NORMAL_PY: /Users/runner/Fake Home/chrome2-env/bin/python3
+      WEBGPU_PY: /Users/runner/Fake Home/chrome2-webgpu-env/bin/python3
+      WEBGPU_HOME: /Users/runner/Fake Home/Library/Application Support/Chrome2 Engine WebGPU
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: engine-webgpu
+          path: dist
+
+      - name: python.org Python 3.14 (like the owner's)
+        run: /bin/bash tools/engine/ci_python_org.sh latest
+
+      - name: Chrome for Testing 140 (the engine's Chromium version, the control)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cft.zip" https://storage.googleapis.com/chrome-for-testing-public/140.0.7339.207/mac-arm64/chrome-mac-arm64.zip
+          unzip -q "$RUNNER_TEMP/cft.zip" -d "$RUNNER_TEMP"
+          xattr -cr "$RUNNER_TEMP/chrome-mac-arm64" || true
+
+      - name: Fake home with foxglove.py where the owner keeps it
+        run: |
+          sw_vers
+          mkdir -p "$FAKE_HOME/Desktop/temp" "$RUNNER_TEMP/logs"
+          cp foxglove.py "$FAKE_HOME/Desktop/temp/foxglove.py"
+          (cd dist && shasum -a 256 -c chrome2-engine-arm64-*.tar.gz.sha256)
+
+      - name: Hide Homebrew
+        run: /bin/bash tools/engine/ci_homebrew.sh hide
+
+      - name: Install the normal engine, then the WebGPU engine next to it (the owner's commands)
+        run: |
+          export HOME="$FAKE_HOME"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install-engine.sh" "https://github.com/$GITHUB_REPOSITORY/releases/download/$BASE_TAG/install-engine.sh"
+          CHROME2_ENGINE_TAG="$BASE_TAG" CHROME2_SKIP_PIP=1 /bin/bash "$RUNNER_TEMP/install-engine.sh" 2>&1 | tee "$RUNNER_TEMP/logs/install-normal.log"
+          CHROME2_ENGINE_BASE_URL="file://$GITHUB_WORKSPACE/dist" CHROME2_ENGINE_HOME="$WEBGPU_HOME" CHROME2_VENV="$HOME/chrome2-webgpu-env" \
+            /bin/bash "$RUNNER_TEMP/install-engine.sh" 2>&1 | tee "$RUNNER_TEMP/logs/install-webgpu.log"
+          grep -q "Engine $VERSION:" "$RUNNER_TEMP/logs/install-webgpu.log"
+          grep -q "H.264: supported" "$RUNNER_TEMP/logs/install-webgpu.log"
+          grep -q "AAC: supported" "$RUNNER_TEMP/logs/install-webgpu.log"
+          test -d "$WEBGPU_HOME/$VERSION"
+          test -d "$HOME/Library/Application Support/Chrome2 Engine/6.11.2-b6"
+          du -sh "$WEBGPU_HOME"/* "$HOME/Library/Application Support/Chrome2 Engine"/* "$HOME/chrome2-webgpu-env" "$HOME/chrome2-env"
+
+      - name: (a) PyQt6 and Qt load from the WebGPU engine
+        run: |
+          export HOME="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME"
+          "$WEBGPU_PY" - <<'PY'
+          import os, sys
+          import PyQt6
+          from PyQt6 import sip, QtCore, QtGui, QtWidgets, QtNetwork, QtPrintSupport, QtSvg, QtWebEngineCore, QtWebEngineWidgets
+          engine = os.path.realpath(os.environ["CHROME2_ENGINE"])
+          wanted = os.path.realpath(os.path.join(os.environ["WEBGPU_HOME"], os.environ["VERSION"]))
+          print("engine", engine)
+          bad = engine != wanted
+          for module in (PyQt6, sip, QtCore, QtGui, QtWidgets, QtNetwork, QtPrintSupport, QtSvg, QtWebEngineCore, QtWebEngineWidgets):
+              path = os.path.realpath(module.__file__)
+              ok = path.startswith(engine + "/")
+              bad += not ok
+              print("OK  " if ok else "BAD ", module.__name__, path)
+          bad += len(PyQt6.__path__) != 1
+          print("Qt", QtCore.QT_VERSION_STR, "PyQt6", QtCore.PYQT_VERSION_STR, "Chromium", QtWebEngineCore.qWebEngineChromiumVersion())
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: (b) H.264 and AAC play in a real window, as well as with the normal engine
+        run: |
+          export HOME="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME"
+          old=0; new=0
+          "$NORMAL_PY" -m chrome2_engine_selftest --platform cocoa 2>&1 | tee "$RUNNER_TEMP/logs/selftest-normal.log" || old=$?
+          "$WEBGPU_PY" -m chrome2_engine_selftest --platform cocoa 2>&1 | tee "$RUNNER_TEMP/logs/selftest-webgpu.log" || new=$?
+          echo "self-test with a window: the normal engine ended with $old, the WebGPU engine with $new"
+          [ "$new" != 1 ] && [ "$new" -le "$old" ]
+
+      - name: (c) Chrome 2 runs on the WebGPU engine in a real window
+        run: |
+          "$PYORG" tools/engine/engine_check_foxglove.py --python "$WEBGPU_PY" --script "$FAKE_HOME/Desktop/temp/foxglove.py" \
+            --home "$FAKE_HOME" --seconds 20 --platform cocoa --log "$RUNNER_TEMP/logs/chrome2-cocoa.log"
+
+      - name: (d) WebGPU - adapter, device, a triangle read back, the canvas in the window
+        run: |
+          system_profiler SPDisplaysDataType || true
+          check() {
+            "$WEBGPU_PY" -u -m chrome2_webgpu_check --out "$RUNNER_TEMP/logs/$1" \
+              --chrome "$RUNNER_TEMP/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
+              --chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" 2>&1 | tee "$RUNNER_TEMP/logs/$1.log"
+          }
+          status=0
+          check webgpu || status=$?
+          if [ "$status" != 0 ]; then
+            again=0
+            QTWEBENGINE_CHROMIUM_FLAGS="--enable-unsafe-webgpu --ignore-gpu-blocklist --enable-logging=stderr --v=1" check webgpu-flags || again=$?
+            echo "with --enable-unsafe-webgpu --ignore-gpu-blocklist the check ended with $again"
+          fi
+          {
+            echo "### ${{ matrix.runner }}: the WebGPU check ended with $status"
+            echo '```'
+            grep -E '^---- |control verdict|requestAdapter|grab control|WEBGPU CHECK' "$RUNNER_TEMP/logs/webgpu.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Restore Homebrew
+        if: always()
+        run: /bin/bash tools/engine/ci_homebrew.sh restore
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: webgpu-test-${{ matrix.runner }}
+          path: ${{ runner.temp }}/logs/
+          retention-days: 14

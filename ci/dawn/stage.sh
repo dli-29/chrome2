@@ -51,7 +51,7 @@ build() {
 }
 count() {
   local n
-  n=$(remaining $TARGETS)
+  n=$(remaining $TARGETS) || exit 1
   echo "$n" > "$ROOT/REMAINING"
   echo "ninja steps left: $n"
 }
@@ -176,13 +176,7 @@ fi
 
 risky=$("$NINJA" -C "$INNER" -t inputs QtWebEngineCore | grep -E "$RISKY" || true)
 echo "risky objects: $(echo "$risky" | grep -c . || true)"
-if [ -n "$risky" ]; then
-  if build risky $risky; then
-    find "$INNER/obj/gpu/command_buffer/service" -name '*.o' -print0 | xargs -0 nm -u 2>/dev/null | c++filt \
-      | grep -E 'DawnContextProvider|SkiaGraphiteDawn|MetalContextProvider' | sort -u | head -20 \
-      | sed 's/^/::warning::undefined in the GPU service (the link can fail): /' || true
-  fi
-fi
+if [ -n "$risky" ]; then build risky $risky || true; fi
 if [ "$(date +%s)" -lt "$deadline" ]; then build all $TARGETS || true; fi
 count
 du -sh "$SRC" "$BUILD" "$QT" 2>/dev/null || true; df -h / | tail -1

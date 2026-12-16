@@ -50,8 +50,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          filter='[.artifacts[] | select(.expired | not) | select(.name | startswith("dawn-state-'"$KEY"'-"))] | sort_by(.created_at) | last | if . then "run_id=\(.workflow_run.id)\nname=\(.name)" else empty end'
+          filter='[.artifacts[] | select(.expired | not) | select(.name | startswith("dawn-state-'"$KEY"'-")) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | if . then "run_id=\(.workflow_run.id)\nname=\(.name)" else empty end'
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq "$filter" | tee -a "$GITHUB_OUTPUT"
+          grep -q '^name=' "$GITHUB_OUTPUT" || echo "::warning::no saved state: this job builds from nothing"
 
       - uses: actions/download-artifact@v8.0.2
         if: steps.prev.outputs.name != ''
@@ -65,7 +66,8 @@ jobs:
         if: steps.prev.outputs.name != ''
         run: |
           ls -la "$RUNNER_TEMP/in"
-          time (zstd -dc "$RUNNER_TEMP/in/dawn-state.tar.zst" | tar -xf - -C /Users/runner/work)
+          zstd -dc "$RUNNER_TEMP/in/dawn-state.tar.zst" | tar -xf - -C /Users/runner/work
+          test -e /Users/runner/work/dawn/.fetched
           rm -rf "$RUNNER_TEMP/in"
           df -h / | tail -1
 
@@ -74,22 +76,25 @@ jobs:
         run: bash ci/dawn/stage.sh
 
       - name: Pack the state
+        id: pack
         if: ${{ !cancelled() && steps.build.outputs.status != '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           sync
-          time (tar --format pax -cf - -C /Users/runner/work dawn | zstd -q -T0 -5 -o "$RUNNER_TEMP/out/dawn-state.tar.zst")
+          date
+          tar --format pax -cf - -C /Users/runner/work dawn | zstd -q -T0 -5 -o "$RUNNER_TEMP/out/dawn-state.tar.zst"
+          date
           ls -la "$RUNNER_TEMP/out"
           df -h / | tail -1
 
       - uses: actions/upload-artifact@v7.0.2
-        if: ${{ !cancelled() && steps.build.outputs.status != '' }}
+        if: ${{ !cancelled() && steps.pack.outcome == 'success' }}
         with:
           name: dawn-state-${{ env.KEY }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.stage }}
           path: ${{ runner.temp }}/out/dawn-state.tar.zst
           compression-level: 0
           overwrite: true
-          retention-days: 5
+          retention-days: 30
 
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
@@ -106,3 +111,9 @@ jobs:
           path: /Users/runner/work/dawn/dawn-engine-core.tar.gz
           compression-level: 0
           retention-days: 30
+
+      - name: Six jobs were not enough
+        if: ${{ inputs.stage == 6 && steps.build.outputs.status == 'running' }}
+        run: |
+          echo "::error::six jobs were not enough; the state is saved: re-run or push to go on"
+          exit 1

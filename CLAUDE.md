@@ -130,7 +130,10 @@ QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS r
   (`relocate_qt.py`) and the engine bundle's `lib/`. Homebrew itself is at a later Qt now.
 - `ci/dawn/patches` (all `-p1` from the qtwebengine root): `use_dawn=true` on macOS; Dawn without Skia Graphite
   (Qt keeps `skia_use_dawn=false`); the order of two entries in Dawn's toggle table. `apply_patches.sh` runs in
-  every job: a new patch recompiles only what it touches. A push during a build waits (cancel the old run by hand).
+  every job: a new patch recompiles only what it touches. A push during a build waits for the run to end. A
+  cancelled job saves nothing (the state is packed at a job's end, up to 5 hours of compiling): cancel only in a
+  job's first minutes. A job that gets no runner ("was not acquired by Runner") ends the chain: re-run the failed
+  jobs, the state is safe.
 - `webgpu_check.py` is the test (adapter, device, triangle read back, canvas in the grabbed view), with real
   Chromes as the control; `engine-dawn-probe.yml` runs it with the published engine.
 - The workflows run only on pushes to the experiment branch. Nothing of this may go under `tools/**` or into

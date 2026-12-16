@@ -47,7 +47,7 @@ jobs:
           sw_vers
           system_profiler SPDisplaysDataType || true
           status=0
-          "$HOME/chrome2-env/bin/python3" ci/dawn/webgpu_check.py --out "$RUNNER_TEMP/logs/webgpu" \
+          "$HOME/chrome2-env/bin/python3" -u ci/dawn/webgpu_check.py --out "$RUNNER_TEMP/logs/webgpu" \
             --chrome "$RUNNER_TEMP/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
             --chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" 2>&1 | tee "$RUNNER_TEMP/logs/webgpu.log" || status=$?
           {
@@ -56,6 +56,11 @@ jobs:
             grep -E '^---- |control verdict|requestAdapter|grab control|WEBGPU CHECK' "$RUNNER_TEMP/logs/webgpu.log" || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          case $status in
+            0) ;;
+            3) grep -q 'a control Chrome DID get an adapter' "$RUNNER_TEMP/logs/webgpu.log" ;;
+            *) exit "$status" ;;
+          esac
 
       - uses: actions/upload-artifact@v7.0.2
         if: always()

@@ -5,8 +5,10 @@
 #   1. first run only: source, the Qt 6.11.2 of the published engine (Homebrew's bottles by digest), a venv
 #   2. patches (ci/dawn/patches), configure (first run), the outer targets that the inner ninja needs
 #   3. the risky objects first (Dawn's Metal backend, the GPU service, Blink's WebGPU), then the whole library
-#   4. when no step is left: link, install to $ROOT/out, pack the frameworks to $ROOT/dawn-engine-core.tar.gz
-# Output "status": running (more to do, the next job goes on) | done | failed (the state is saved too).
+#   4. when no step is left (at the start of a job, or in a job with 150 minutes to spare): link, install to
+#      $ROOT/out, pack the frameworks to $ROOT/dawn-engine-core.tar.gz
+# Output "status": running (more to do, the next job goes on) | done | failed (the state is saved too) | empty
+# (nothing worth a save: the setup failed, or the saved state came back dirty and must not replace a good one).
 # T0 = the job's start (epoch seconds). The first run stops ninja after 100 minutes of the job, to prove on
 # the real tree that the next job goes on where this one stopped; later runs get 285 of the job's 350 minutes.
 set -euo pipefail
@@ -29,6 +31,7 @@ remaining() {
   last=$("$NINJA" -C "$INNER" -n "$@" | tail -1)
   case $last in
     *"no work to do"*) echo 0 ;;
+    *"Regenerating ninja files"*) echo "the ninja files are out of date: no count" >&2; return 1 ;;
     "["*) echo "$last" | sed -E 's|^\[[0-9]+/([0-9]+)\].*|\1|' ;;
     *) echo "unexpected ninja answer: $last" >&2; return 1 ;;
   esac
@@ -40,10 +43,29 @@ build() {
   if [ "$result" = failed ]; then
     { echo '### Build errors'; echo '```'; grep -A 40 '^FAILED:' "$LOGS/ninja-$stamp-$name.log" | head -400; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
     grep -A 40 '^FAILED:' "$LOGS/ninja-$stamp-$name.log" | head -400
-    remaining $TARGETS > "$ROOT/REMAINING"
+    tail -5 "$LOGS/ninja-$stamp-$name.log"
+    count
     exit 1
   fi
   [ "$result" = done ]
+}
+count() {
+  local n
+  n=$(remaining $TARGETS)
+  echo "$n" > "$ROOT/REMAINING"
+  echo "ninja steps left: $n"
+}
+link() {
+  group "Link and install"
+  cmake --build "$BUILD"
+  cmake --install "$BUILD"
+  echo "::endgroup::"
+  local core="$OUT/lib/QtWebEngineCore.framework/Versions/A/QtWebEngineCore"
+  otool -L "$core"; otool -l "$core" | grep -A 3 -E 'LC_BUILD_VERSION|LC_RPATH' | grep -E 'minos|path' || true
+  strings -a "$core" | grep -c lazy_clear_resource_on_first_use
+  (cd "$OUT" && find . -type f | sort) > "$LOGS/installed-files.txt"; wc -l "$LOGS/installed-files.txt"
+  tar -czf "$ROOT/dawn-engine-core.tar.gz" -C "$OUT" .
+  state=done
 }
 
 stamp=$(date +%Y%m%d-%H%M%S)
@@ -132,8 +154,8 @@ grep -q '^ *use_dawn=true' "$args"
 find "$BUILD" -name 'qtwebenginecore-config*.h' -print0 | xargs -0 grep -h '^#define QT_FEATURE_' \
   | grep -v webenginedriver | LC_ALL=C sort -u > "$LOGS/features.txt"
 diff "$here/features.txt" "$LOGS/features.txt"
+"$NINJA" -C "$INNER" build.ninja
 echo "::endgroup::"
-state=failed
 
 left=$(remaining $TARGETS)
 echo "ninja steps left: $left (the job before left: $(cat "$ROOT/REMAINING" 2>/dev/null || echo none))"
@@ -144,23 +166,15 @@ if [ -e "$ROOT/REMAINING" ] && [ "$(cat "$ROOT/PATCHES" 2>/dev/null)" = "$patche
   exit 1
 fi
 echo "$patches" > "$ROOT/PATCHES"
+state=failed
 
 if [ "$left" = 0 ]; then
-  group "Link and install"
-  cmake --build "$BUILD"
-  cmake --install "$BUILD"
-  echo "::endgroup::"
-  core="$OUT/lib/QtWebEngineCore.framework/Versions/A/QtWebEngineCore"
-  otool -L "$core"; otool -l "$core" | grep -A 3 -E 'LC_BUILD_VERSION|LC_RPATH' | grep -E 'minos|path' || true
-  strings -a "$core" | grep -c lazy_clear_resource_on_first_use
-  (cd "$OUT" && find . -type f | sort) > "$LOGS/installed-files.txt"; wc -l "$LOGS/installed-files.txt"
-  tar -czf "$ROOT/dawn-engine-core.tar.gz" -C "$OUT" .
   echo 0 > "$ROOT/REMAINING"
-  state=done
+  link
   exit 0
 fi
 
-risky=$("$NINJA" -C "$INNER" -t targets all | cut -d: -f1 | grep -E "$RISKY" || true)
+risky=$("$NINJA" -C "$INNER" -t inputs QtWebEngineCore | grep -E "$RISKY" || true)
 echo "risky objects: $(echo "$risky" | grep -c . || true)"
 if [ -n "$risky" ]; then
   if build risky $risky; then
@@ -170,7 +184,7 @@ if [ -n "$risky" ]; then
   fi
 fi
 if [ "$(date +%s)" -lt "$deadline" ]; then build all $TARGETS || true; fi
-remaining $TARGETS > "$ROOT/REMAINING"
-echo "ninja steps left: $(cat "$ROOT/REMAINING")"
+count
 du -sh "$SRC" "$BUILD" "$QT" 2>/dev/null || true; df -h / | tail -1
 state=running
+if [ "$(cat "$ROOT/REMAINING")" = 0 ] && [ "$(date +%s)" -lt $((T0 + 200 * 60)) ]; then state=failed; link; fi

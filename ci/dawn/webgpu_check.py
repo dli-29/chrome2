@@ -64,6 +64,7 @@ const WGSL = `
   return vec4f(p[i], 0.0, 1.0);
 }
 @fragment fn fs() -> @location(0) vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }`;
+setTimeout(() => { if (!r.done) { fail('page', 'a promise did not settle in 45 s'); report(); } }, 45000);
 (async () => {
   if (!navigator.gpu) return;
   r.preferredCanvasFormat = navigator.gpu.getPreferredCanvasFormat();
@@ -176,6 +177,8 @@ def verdict(report: dict | None) -> tuple[int, str]:
     """What the page itself proved (the grab comes on top, in the Qt run)."""
     if not report or not report.get("secure") or not report.get("hasGpu"):
         return 1, f"the page didn't run as expected: {report}"
+    if not report.get("used") and report.get("errors"):
+        return 1, f"stopped before an adapter: {report['errors']}"
     if not report.get("used"):
         return 3, "navigator.gpu is there, but every requestAdapter() gave null"
     back, copy = report.get("readback") or {}, report.get("canvasCopy") or {}
@@ -216,7 +219,7 @@ def run_chrome(chrome: str, headless: bool, url: str, server: Reports, seconds: 
     """The same page in a real Chrome (stock GPU flags): does THIS machine give Dawn an adapter?"""
     import time
     server.reports.pop("chrome", None)
-    with tempfile.TemporaryDirectory() as profile:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         proc = subprocess.Popen([chrome, *(["--headless=new"] if headless else []), "--no-first-run",
                                  "--no-default-browser-check", "--use-mock-keychain",
                                  f"--user-data-dir={profile}", "--window-size=600,300", url + "?who=chrome"],
@@ -251,7 +254,11 @@ def main() -> int:
     out["controls"] = []
     for chrome in args.chrome:
         for headless in (True, False):
-            report = run_chrome(chrome, headless, url, server, 60)
+            try:
+                report = run_chrome(chrome, headless, url, server, 60)
+            except OSError as error:
+                print("control:", error)
+                report = None
             out["controls"].append({"chrome": chrome, "headless": headless, "report": report, "verdict": verdict(report)})
             show(report, f"control ({'headless' if headless else 'window'}): {chrome}")
             print(f"  control verdict: {out['controls'][-1]['verdict']}")

@@ -113,7 +113,7 @@ publishes it as the GitHub Release `engine-arm64`. The user installs it with no 
 ```
 /bin/bash -c "$(curl -fsSL https://github.com/dli-29/chrome2/releases/download/engine-arm64/install-engine.sh)"
 ```
-and runs `~/chrome2-env/bin/python3 ~/Desktop/temp/foxglove.py`. The repo must be public for the free macOS runners
+and runs `~/chrome2-env/bin/python3 ~/Claude/Projects/Foxglove/foxglove.py`. The repo must be public for the free macOS runners
 and anonymous downloads.
 
 ## The WebGPU engine (experiment, the prerelease `engine-webgpu-arm64`)
@@ -149,7 +149,7 @@ QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS r
   49754554240).
 - The `publish` job of that workflow (the owner approved it) makes the prerelease `engine-webgpu-arm64` after
   the test passed. A version is published once: a new build needs a new `VERSION` in the workflow. The owner
-  starts Chrome 2 on it with `~/chrome2-webgpu-env/bin/python3 ~/Desktop/temp/foxglove.py`; `~/chrome2-env` stays
+  starts Chrome 2 on it with `~/chrome2-webgpu-env/bin/python3 ~/Claude/Projects/Foxglove/foxglove.py`; `~/chrome2-env` stays
   the normal engine.
 - The workflows run only on pushes to the experiment branch. Nothing of this may go under `tools/**` or into
   `engine.yml`: a push there on the default branch builds and publishes `engine-arm64` from today's Homebrew.
@@ -157,9 +157,12 @@ QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS r
   opt-in release, never `engine-arm64`.
 
 ## User's machine (for instructions)
-- `foxglove.py` lives at `~/Desktop/temp/foxglove.py`. They don't use git: after a change, send them the updated
-  file directly (SendUserFile) and tell them to replace that copy.
-- Environments: `~/chrome2-env` (codec engine, preferred), `~/foxglove-env` (old pip PyQt6, fallback).
+- `foxglove.py` lives at `~/Claude/Projects/Foxglove/foxglove.py` (the owner showed the folder on 2026-12-17; it
+  also holds a folder `chrome2-env`). `~/Desktop/temp` is gone: the installers still print that path (the default
+  in `tools/install-engine.sh`), so give the owner the full command with the real path. They don't use git: after
+  a change, send them the updated file directly (SendUserFile) and tell them to replace that copy.
+- Environments: `~/chrome2-env` (codec engine, preferred), `~/chrome2-webgpu-env` (the WebGPU experiment),
+  `~/foxglove-env` (old pip PyQt6, fallback).
 - They use a paid residential HTTP proxy in the browser's VPN panel and can't browse without it.
 
 ## Conventions

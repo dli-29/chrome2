@@ -1,0 +1,59 @@
+name: Engine with WebGPU (experiment)
+
+on:
+  push:
+    branches: [claude/jolly-johnson-xkwgmc]
+    paths:
+      - ".github/workflows/engine-dawn.yml"
+      - ".github/workflows/engine-dawn-stage.yml"
+      - "ci/dawn/**"
+      - "!ci/dawn/webgpu_check.py"
+      - "!ci/dawn/repack.py"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: engine-dawn
+  cancel-in-progress: false
+
+jobs:
+  s1:
+    uses: ./.github/workflows/engine-dawn-stage.yml
+    with: {stage: 1}
+  s2:
+    needs: s1
+    if: needs.s1.outputs.status == 'running'
+    uses: ./.github/workflows/engine-dawn-stage.yml
+    with: {stage: 2}
+  s3:
+    needs: s2
+    if: needs.s2.outputs.status == 'running'
+    uses: ./.github/workflows/engine-dawn-stage.yml
+    with: {stage: 3}
+  s4:
+    needs: s3
+    if: needs.s3.outputs.status == 'running'
+    uses: ./.github/workflows/engine-dawn-stage.yml
+    with: {stage: 4}
+  s5:
+    needs: s4
+    if: needs.s4.outputs.status == 'running'
+    uses: ./.github/workflows/engine-dawn-stage.yml
+    with: {stage: 5}
+  s6:
+    needs: s5
+    if: needs.s5.outputs.status == 'running'
+    uses: ./.github/workflows/engine-dawn-stage.yml
+    with: {stage: 6}
+  pack:
+    needs: [s1, s2, s3, s4, s5, s6]
+    if: >-
+      ${{ !cancelled() && (needs.s1.outputs.status == 'done' || needs.s2.outputs.status == 'done'
+      || needs.s3.outputs.status == 'done' || needs.s4.outputs.status == 'done'
+      || needs.s5.outputs.status == 'done' || needs.s6.outputs.status == 'done') }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/engine-dawn-pack.yml

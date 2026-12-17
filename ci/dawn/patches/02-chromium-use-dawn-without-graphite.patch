@@ -1,0 +1,59 @@
+--- a/src/3rdparty/chromium/gpu/command_buffer/service/BUILD.gn
++++ b/src/3rdparty/chromium/gpu/command_buffer/service/BUILD.gn
+@@ -541,12 +541,19 @@
+     }
+   }
+ 
++  # IOSurfaceImageBacking uses DawnSharedTextureCache under USE_DAWN, also
++  # without the Graphite Dawn backend (use_dawn=true, skia_use_dawn=false).
++  if (use_dawn || skia_use_dawn) {
++    sources += [
++      "shared_image/dawn_shared_texture_cache.cc",
++      "shared_image/dawn_shared_texture_cache.h",
++    ]
++  }
++
+   if (skia_use_dawn) {
+     sources += [
+       "dawn_context_provider.cc",
+       "dawn_context_provider.h",
+-      "shared_image/dawn_shared_texture_cache.cc",
+-      "shared_image/dawn_shared_texture_cache.h",
+       "shared_image/skia_graphite_dawn_image_representation.cc",
+       "shared_image/skia_graphite_dawn_image_representation.h",
+     ]
+--- a/src/3rdparty/chromium/gpu/command_buffer/service/shared_image/iosurface_image_backing.mm
++++ b/src/3rdparty/chromium/gpu/command_buffer/service/shared_image/iosurface_image_backing.mm
+@@ -991,6 +991,7 @@
+   usage_ = internal_usage_ = wgpu::TextureUsage::None;
+ }
+ 
++#if BUILDFLAG(SKIA_USE_DAWN)
+ ///////////////////////////////////////////////////////////////////////////////
+ // SkiaGraphiteDawnMetalRepresentation
+ 
+@@ -1025,6 +1026,7 @@
+     SupportsMultipleConcurrentReadAccess() {
+   return true;
+ }
++#endif  // BUILDFLAG(SKIA_USE_DAWN)
+ #endif  // BUILDFLAG(USE_DAWN)
+ 
+ ///////////////////////////////////////////////////////////////////////////////
+@@ -1468,11 +1470,16 @@
+       if (!shared_texture_memory) {
+         // NOTE: `shared_dawn_context` may be null if Graphite is not being
+         // used.
++#if BUILDFLAG(SKIA_USE_DAWN)
+         const auto* shared_dawn_context =
+             context_state->dawn_context_provider();
+         const bool is_graphite_device =
+             shared_dawn_context &&
+             shared_dawn_context->GetDevice().Get() == device.Get();
++#else
++        // DawnContextProvider is compiled only with the Graphite Dawn backend.
++        const bool is_graphite_device = false;
++#endif
+ 
+         wgpu::SharedTextureMemoryIOSurfaceDescriptor io_surface_desc;
+         io_surface_desc.ioSurface = io_surface_.get();

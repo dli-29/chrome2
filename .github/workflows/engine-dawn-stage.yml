@@ -32,6 +32,10 @@ jobs:
           test -d /Applications/Xcode_26.3.app
           sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           xcodebuild -version
+          # clang refuses a precompiled header when a header's mtime changed, and each runner image installs Xcode at
+          # another time: one fixed mtime for every header makes jobs on different images agree
+          dev=/Applications/Xcode_26.3.app/Contents/Developer; tc=$dev/Toolchains/XcodeDefault.xctoolchain/usr
+          sudo find "$dev/Platforms/MacOSX.platform/Developer/SDKs" "$tc/lib/clang" "$tc/include" -exec touch -h -t 202601010000 {} +
           xcrun --show-sdk-version
           clang --version | head -1
           sudo mdutil -a -i off || true

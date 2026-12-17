@@ -158,6 +158,12 @@ diff "$here/features.txt" "$LOGS/features.txt"
 "$NINJA" -C "$INNER" build.ninja
 echo "::endgroup::"
 
+if [ ! -e "$ROOT/.sdk-mtimes" ]; then
+  n=$(find "$BUILD" -name '*.gch' | wc -l | tr -d ' ')
+  echo "Xcode's headers have one fixed mtime from now on: $n precompiled headers of the old mtimes go, and what uses them"
+  find "$BUILD" -name '*.gch' -delete
+  rm -f "$ROOT/REMAINING"; touch "$ROOT/.sdk-mtimes"
+fi
 left=$(remaining $TARGETS)
 echo "ninja steps left: $left (the job before left: $(cat "$ROOT/REMAINING" 2>/dev/null || echo none))"
 if [ -e "$ROOT/REMAINING" ] && [ "$(cat "$ROOT/PATCHES" 2>/dev/null)" = "$patches" ] \

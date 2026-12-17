@@ -129,7 +129,8 @@ QtWebEngineCore from the 6.11.3 source (security patches up to Chromium 155) wit
 - `engine-dawn.yml` chains six jobs of `engine-dawn-stage.yml` (a job ends after 6 hours; the build needs more).
   Each job unpacks the newest `dawn-state-<KEY>-*` artifact to `/Users/runner/work/dawn`, runs `ci/dawn/stage.sh`
   and packs the folder again. Ninja goes on only if paths and mtimes are equal, so: the same Xcode (26.3), the same
-  Python (3.13.17), `tar --format pax`. Change `KEY` in the stage workflow to start from nothing; it also names the built
+  Python (3.13.17), `tar --format pax`. Each job gives Xcode's headers one fixed mtime: runner images install Xcode at
+  different times, and clang refuses a precompiled header whose headers' mtimes changed (2026-12-17, two images). Change `KEY` in the stage workflow to start from nothing; it also names the built
   `dawn-engine-core-<KEY>-*` artifact, and `CORE` in the pack workflow must match it (a push to the pack workflow
   packs at once: with an old prefix it would publish the old build under the new `VERSION`).
 - The source (`SRC_VERSION` in `stage.sh`) can be newer than the Qt it builds against (`VERSION`, 6.11.2): the

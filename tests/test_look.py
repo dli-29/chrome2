@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
 import os
 import plistlib
@@ -104,11 +105,15 @@ def test_the_logo_is_chromes(fg, qapp):
     # the pinwheel: red/yellow meet along the tangent at the top of the white ring (y = 120), running right to the rim;
     # left of the ring's top, red goes on down
     assert near(color(300, 125), "#fbbc04") and near(color(300, 115), "#ea4335") and near(color(180, 125), "#ea4335")
-    assert fg.icons().app_icon().availableSizes()  # the Dock / taskbar icon
     mono = fg.logo_image(480, svg=fg.LOGO_MONO_SVG)  # inside the window (tab icon, Settings, privacy screen): greys
     points = [mono.pixelColor(x, y) for x, y in ((240, 240), (240, 20), (420, 300), (60, 300))]
     assert all(max(c.red(), c.green(), c.blue()) - min(c.red(), c.green(), c.blue()) <= 10 for c in points)
     assert mono.pixelColor(240, 240).name() != mono.pixelColor(240, 20).name() != mono.pixelColor(420, 300).name()
+    # the Dock / taskbar icon and the installed app's icon are the grey logo too (the owner asked for it)
+    for image in (fg.icons().app_icon().pixmap(512).toImage(), QImage.fromData(fg._png(512))):
+        image = image.scaled(480, 480)
+        assert all(near(image.pixelColor(x, y).name(), mono.pixelColor(round(240 + (x - 240) / 0.84), round(240 + (y - 240) / 0.84)).name())
+                   for x, y in ((240, 240), (240, 60), (380, 290), (100, 290)))
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
@@ -145,22 +150,26 @@ def rgb(color: str) -> str:
 
 
 def test_the_greeting_follows_the_hour_and_the_name(fg):
-    said = {hour: {fg.greeting("Robin", hour) for _ in range(80)} for hour in range(24)}
+    said = {hour: {fg.greeting("Robin", hour) for _ in range(400)} for hour in range(24)}
     assert "Good morning, Robin" in said[5] and said[5] == said[8] == said[11]
     assert "Good afternoon, Robin" in said[12] and said[12] == said[17]
     assert "Good evening, Robin" in said[18] and said[18] == said[21]
     assert "Working late, Robin?" in said[22] and said[22] == said[23] == said[0] == said[4]
     assert len({frozenset(texts) for texts in said.values()}) == 4  # morning, afternoon, evening, night
     assert all(len(texts) > 1 and all("Robin" in text for text in texts) for texts in said.values())
-    nameless = {fg.greeting("", hour) for hour in (2, 9, 14, 20) for _ in range(80)}
+    nameless = {fg.greeting("", hour) for hour in (2, 9, 14, 20) for _ in range(400)}
     assert {"Working late?", "Good morning"} <= nameless and not [text for text in nameless if "," in text]
+    # variety: many greetings for each part of the day, and never the same one twice in a row
+    assert all(len(texts) >= 10 for texts in said.values())
+    row = [fg.greeting("Robin", 9) for _ in range(200)]
+    assert all(a != b for a, b in zip(row, row[1:]))
 
 
 def test_the_new_tab_page_greets_for_the_local_hour(fg, window, monkeypatch):
     window.settings.set("user_name", "Robin")
     for hour, start in ((9, 5), (14, 12), (20, 18), (23, 22), (3, 22)):
         monkeypatch.setattr(fg.time, "localtime", lambda *_a, h=hour: time.struct_time((2026, 1, 1, h, 0, 0, 3, 1, -1)))
-        said = re.search(r"<h1>(.*?)</h1>", fg.newtab_html(window.settings)).group(1)
+        said = html.unescape(re.search(r"<h1>(.*?)</h1>", fg.newtab_html(window.settings)).group(1))
         assert said in {phrase.format(name=", Robin") for phrase in dict(fg.GREETINGS)[start]}, (hour, said)
 
 
@@ -439,7 +448,7 @@ def test_install_app_makes_a_macos_app_bundle(fg, tmp_path, monkeypatch, qapp):
     chunks = _icns_chunks((contents / "Resources" / "icon.icns").read_bytes())
     assert set(chunks) == set(fg.ICNS_TYPES.values())
     big = QImage.fromData(chunks[b"ic10"], "PNG")
-    assert big.width() == 1024 and big.pixelColor(512, 512).name() == "#1a73e8"
+    assert big.width() == 1024 and big.pixelColor(512, 512).name() == "#f5f5f7"  # the grey logo
     assert big.pixelColor(20, 20).alpha() == 0  # the margin app icons have
     # again (an update): replaces the old bundle
     fg.make_app_bundle(bundle, sys.executable, str(script))

@@ -108,7 +108,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.11.2"
+APP_VERSION = "1.14"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -330,10 +330,10 @@ class IconFactory:
         return QIcon(target.as_posix())
 
     def app_icon(self) -> QIcon:
-        """The application's (Dock / taskbar) icon: the logo with the margin app icons have around them."""
+        """The application's (Dock / taskbar) icon: the grey logo with the margin app icons have around them."""
         result = QIcon()
         for size in (16, 32, 64, 128, 256, 512, 1024):
-            result.addPixmap(QPixmap.fromImage(logo_image(size, 0.08 if size >= 64 else 0.0)))
+            result.addPixmap(QPixmap.fromImage(logo_image(size, 0.08 if size >= 64 else 0.0, svg=LOGO_MONO_SVG)))
         return result
 
 
@@ -6739,19 +6739,29 @@ class NetRules:
 # ══════════════════════════════════════════════════════════════════════════════════════════
 #  Internal pages (foxglove://newtab, foxglove://settings)
 # ══════════════════════════════════════════════════════════════════════════════════════════
+GREETING_ANY_TIME = ("Hello{name}", "Hey{name}", "Hi there{name}", "Welcome back{name}", "Good to see you{name}",
+                     "Nice to see you{name}", "Where to{name}?", "What's on your mind{name}?", "Ready when you are{name}",
+                     "Let's dive in{name}", "What are we looking up{name}?", "Where shall we go{name}?")
 GREETINGS = (
-    (5, ("Good morning{name}", "Morning{name}", "Rise and shine{name}")),
-    (12, ("Good afternoon{name}", "Afternoon{name}", "Back at it{name}")),
-    (18, ("Good evening{name}", "Evening{name}", "Welcome back{name}")),
-    (22, ("Working late{name}?", "Still up{name}?", "Burning the midnight oil{name}?")),
+    (5, ("Good morning{name}", "Morning{name}", "Rise and shine{name}", "Top of the morning{name}", "Coffee first{name}?",
+         "Hope you slept well{name}", "Early start{name}?", *GREETING_ANY_TIME)),
+    (12, ("Good afternoon{name}", "Afternoon{name}", "Back at it{name}", "How's the day going{name}?",
+          "Hope your day is going well{name}", "Afternoon break{name}?", *GREETING_ANY_TIME)),
+    (18, ("Good evening{name}", "Evening{name}", "Winding down{name}?", "Hope the day was good{name}",
+          "Evening plans{name}?", "Long day{name}?", *GREETING_ANY_TIME)),
+    (22, ("Working late{name}?", "Still up{name}?", "Burning the midnight oil{name}?", "Night owl mode{name}",
+          "Can't sleep{name}?", "One more tab{name}?", "Hello{name}", "Hey{name}", "Welcome back{name}",
+          "What's on your mind{name}?")),
 )
+_last_greeting = [""]
 
 
 def greeting(name: str, hour: int) -> str:
-    """A greeting for the hour of the day (0-23), with the name when there is one. GREETINGS gives the hour each part
-    of the day starts; the hours before the first one are still the night."""
+    """A greeting for the hour of the day (0-23), with the name when there is one, and never the same one twice in a
+    row. GREETINGS gives the hour each part of the day starts; the hours before the first one are still the night."""
     phrases = next((p for start, p in reversed(GREETINGS) if hour >= start), GREETINGS[-1][1])
-    return secrets.choice(phrases).format(name=f", {name}" if name else "")
+    _last_greeting[0] = secrets.choice([p for p in phrases if p != _last_greeting[0]])
+    return _last_greeting[0].format(name=f", {name}" if name else "")
 
 
 def account_first_name() -> str:
@@ -18784,10 +18794,11 @@ def _rosetta() -> bool:
 
 
 def apply_browser_identity(profile: QWebEngineProfile) -> str:
-    """Present *profile* consistently as the stable desktop Chrome it is built on - user agent, client hints (brands),
-    Accept-Language and the window.chrome APIs - in every tab, frame and pop-up. Returns the user agent."""
-    user_agent = re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent())
-    profile.setHttpUserAgent(user_agent)  # look like regular Chrome so sites don't serve a degraded version
+    """Present *profile* consistently as the desktop Chrome it is built on - client hints (brands), Accept-Language and
+    the window.chrome APIs - in every tab, frame and pop-up. Returns the user agent, which keeps Qt's QtWebEngine token:
+    without it Cloudflare's stricter checks (lichess.org) judged Chrome 2 as a fake Chrome and never let it through
+    (Turnstile 600010, an endless "Verify you are human"); with it they pass, and Google sign-in still works."""
+    user_agent = profile.httpUserAgent()
     if not profile.httpAcceptLanguage():
         profile.setHttpAcceptLanguage(chrome_languages())  # by default Qt sends none at all
     hints = profile.clientHints() if hasattr(profile, "clientHints") else None  # Qt 6.8+
@@ -18838,7 +18849,7 @@ def _png(size: int) -> bytes:
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    logo_image(size, 0.08 if size >= 64 else 0.0).save(buffer, "PNG")
+    logo_image(size, 0.08 if size >= 64 else 0.0, svg=LOGO_MONO_SVG).save(buffer, "PNG")
     buffer.close()
     return bytes(data)
 

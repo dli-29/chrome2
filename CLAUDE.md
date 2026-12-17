@@ -26,8 +26,9 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - Tabs: pinned tabs and split view; `window.current_tab()` = focused side, `window.visible_tabs()`.
 - The look is one look, black and grey (`P`, `QSS`): the owner asked for no colour, sleek, with round corners and
   motion. White is the accent (`P.ACCENT`), `P.FOCUS` the ring of the control with the keyboard; red and amber only
-  say that something is wrong. There are no colour themes and no theme picker: don't add colour back. `LOGO_SVG`
-  (Chrome's colours) is only the Dock icon; inside the window the logo is `LOGO_MONO_SVG`. A mark that lies on a web
+  say that something is wrong. There are no colour themes and no theme picker: don't add colour back. The logo is
+  `LOGO_MONO_SVG` everywhere, the Dock icon and the installed app's icon too (the owner asked, 2026-12-17);
+  `LOGO_SVG` (Chrome's colours) is only its source. A mark that lies on a web
   page (the frame of a tab that Claude controls, the split view's drop zone, the loading line) is a middle grey
   (`P.FOCUS`, `P.TEXT_3`): the accent's white does not show on a white page. With no hue, a state needs a second
   sign: a selected row is twice as light as a hovered one (`P.ACCENT_SOFT`), a white button with the keyboard has a
@@ -50,6 +51,9 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - Privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
   applied at startup, changes restart the app), site settings + cookie manager (`CookieIndex`),
   Chrome identity for sites (`apply_browser_identity`).
+- `apply_browser_identity` keeps `QtWebEngine/x` in the user agent. Without it, lichess.org's Cloudflare check
+  (Turnstile 600010, an endless "Verify you are human") refused Chrome 2 in both engines. The owner tested this on
+  2026-12-17 through their proxy: only the token mattered, and Google sign-in still asks for the password with it.
 - VPN direct list (`vpn.bypass` in settings, sites that skip the proxy): Qt's application proxy has no exceptions, so
   with a list `main()` passes `--proxy-server`/`--proxy-bypass-list`. Qt WebEngine follows those only in
   system-configuration mode, which forgets the application proxy: every page then answers the proxy login itself

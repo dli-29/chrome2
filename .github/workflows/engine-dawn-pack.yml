@@ -3,7 +3,7 @@ name: WebGPU engine, pack and test (experiment)
 on:
   workflow_call:
   push:
-    branches: [claude/jolly-johnson-xkwgmc]
+    branches: [claude/gallant-rubin-41cga4]
     paths:
       - ".github/workflows/engine-dawn-pack.yml"
       - "ci/dawn/repack.py"
@@ -14,7 +14,8 @@ permissions:
   actions: read
 
 env:
-  VERSION: 6.11.2-webgpu1
+  VERSION: 6.11.3-webgpu1
+  CORE: dawn-engine-core-k2-
   BASE_TAG: engine-qt6.11.2-arm64
   TAG: engine-webgpu-arm64
 
@@ -43,7 +44,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          filter='[.[].artifacts[] | select(.expired | not) | select(.name | startswith("dawn-engine-core-")) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | if . then "run_id=\(.workflow_run.id)\nname=\(.name)\nsha=\(.workflow_run.head_sha)" else empty end'
+          filter='[.[].artifacts[] | select(.expired | not) | select(.name | startswith(env.CORE)) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | if . then "run_id=\(.workflow_run.id)\nname=\(.name)\nsha=\(.workflow_run.head_sha)" else empty end'
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -r "$filter" | tee -a "$GITHUB_OUTPUT"
           if ! grep -q '^name=' "$GITHUB_OUTPUT"; then
             echo "::warning::no built QtWebEngineCore yet: nothing was packed or tested"
@@ -276,6 +277,7 @@ jobs:
           fi
           gh release upload "$TAG" "$name" "$name.sha256" install-engine.sh --clobber
           gh release upload "$TAG" chrome2-engine-manifest.json --clobber
+          gh release edit "$TAG" --notes-file release-notes.md
           [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true ]
           for file in "$name" "$name.sha256" install-engine.sh chrome2-engine-manifest.json; do
             curl -fsSL --retry 5 --retry-all-errors "$url/$file" | cmp - "$file"

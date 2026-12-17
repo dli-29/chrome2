@@ -11,7 +11,7 @@ on:
         value: ${{ jobs.build.outputs.status }}
 
 env:
-  KEY: k1
+  KEY: k2
 
 jobs:
   build:
@@ -107,7 +107,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() && steps.build.outputs.status == 'done' }}
         with:
-          name: dawn-engine-core-${{ github.run_id }}
+          name: dawn-engine-core-${{ env.KEY }}-${{ github.run_id }}
           path: /Users/runner/work/dawn/dawn-engine-core.tar.gz
           compression-level: 0
           retention-days: 30

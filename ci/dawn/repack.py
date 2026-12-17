@@ -36,7 +36,7 @@ BASE_VERSION = "6.11.2-b6"
 BASE_SHA = "e7a34d476a45a0ec55733ce9133336221568d0f1926028590dfc02d561a8f399"
 TAG = "engine-webgpu-arm64"
 DAWN_MARK = b"lazy_clear_resource_on_first_use"
-NOTE = ("QtWebEngineCore.framework is built from qtwebengine-everywhere-src-6.11.2 with use_dawn=true (WebGPU) and "
+NOTE = ("QtWebEngineCore.framework is built from qtwebengine-everywhere-src-6.11.3 (Chromium security patches up to 155) with use_dawn=true (WebGPU) and "
         "the patches in ci/dawn/patches of github.com/dli-29/chrome2. Every other file is the engine " + BASE_VERSION
         + ". Qt does not support WebGPU in Qt WebEngine, and this Chromium lacks later Dawn security fixes.")
 
@@ -49,8 +49,6 @@ INSTALLER_EDITS = (
     ("Chrome2 Engine", "Chrome2 Engine WebGPU", 2),
     ("Back to the old engine", "Back to the normal engine", 1),
     ('with H.264 and AAC."', 'with H.264, AAC and WebGPU (an experiment)."', 1),
-    ("Dock app: run once   $start --install-app   so it uses the new engine too.",
-     "The Dock app stays on the normal engine. Use this engine for the sites that need the graphics card.", 1),
     ("a specific release, e.g. engine-qt6.11.2-arm64;\n# the default, engine-arm64, is always the newest",
      f"another release;\n# the default is {TAG}", 1),
 )

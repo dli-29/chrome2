@@ -2,7 +2,7 @@
 
 Everything is checked offline against a local server: the user agent, the Sec-CH-UA client hints and
 navigator.userAgentData must agree, Accept-Language must be sent and match navigator.languages, and pages (frames and
-pop-ups too) must see Chrome's window.chrome APIs - without any trace of Qt WebEngine.
+pop-ups too) must see Chrome's window.chrome APIs. The user agent keeps Qt WebEngine's token (Cloudflare).
 """
 from __future__ import annotations
 
@@ -51,10 +51,10 @@ def test_user_agent_and_client_hints_agree(fg, harness, server):
     assert load(page, url) and load(page, url)  # the second request carries the hints asked for by Accept-CH
     sent = lower(server.headers["/compat/hints"])
     ua = sent["user-agent"]
-    assert "QtWebEngine" not in json.dumps(sent) and "Qt" not in ua
     assert ua == harness.user_agent == harness.profile.httpUserAgent()
+    # Without QtWebEngine/ in it, Cloudflare's stricter checks (lichess.org sign-in) looped forever (Turnstile 600010)
     assert re.fullmatch(rf"Mozilla/5\.0 \({re.escape(UA_OS)}[^)]*\) AppleWebKit/537\.36 \(KHTML, like Gecko\) "
-                        rf"Chrome/{MAJOR}\.0\.0\.0 Safari/537\.36", ua), ua
+                        rf"QtWebEngine/[\d.]+ Chrome/{MAJOR}\.0\.0\.0 Safari/537\.36", ua), ua
 
     grease, grease_version = grease_brand(int(MAJOR))
     brands = brand_list(sent["sec-ch-ua"])
@@ -252,7 +252,8 @@ def test_platform_hint_follows_the_user_agent(fg, qapp, os_token, platform):
         profile.setHttpUserAgent(f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine/6.11.0 "
                                  f"Chrome/{MAJOR}.0.0.0 Safari/537.36")
         ua = fg.apply_browser_identity(profile)
-        assert ua == f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{MAJOR}.0.0.0 Safari/537.36"
+        assert ua == (f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 (KHTML, like Gecko) QtWebEngine/6.11.0 "
+                      f"Chrome/{MAJOR}.0.0.0 Safari/537.36")
         assert profile.clientHints().platform() == platform and "Google Chrome" in profile.clientHints().fullVersionList()
         assert profile.httpAcceptLanguage() == fg.chrome_languages()
     finally:

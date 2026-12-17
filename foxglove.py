@@ -18794,10 +18794,11 @@ def _rosetta() -> bool:
 
 
 def apply_browser_identity(profile: QWebEngineProfile) -> str:
-    """Present *profile* consistently as the stable desktop Chrome it is built on - user agent, client hints (brands),
-    Accept-Language and the window.chrome APIs - in every tab, frame and pop-up. Returns the user agent."""
-    user_agent = re.sub(r"\s*QtWebEngine/\S+", "", profile.httpUserAgent())
-    profile.setHttpUserAgent(user_agent)  # look like regular Chrome so sites don't serve a degraded version
+    """Present *profile* consistently as the desktop Chrome it is built on - client hints (brands), Accept-Language and
+    the window.chrome APIs - in every tab, frame and pop-up. Returns the user agent, which keeps Qt's QtWebEngine token:
+    without it Cloudflare's stricter checks (lichess.org) judged Chrome 2 as a fake Chrome and never let it through
+    (Turnstile 600010, an endless "Verify you are human"); with it they pass, and Google sign-in still works."""
+    user_agent = profile.httpUserAgent()
     if not profile.httpAcceptLanguage():
         profile.setHttpAcceptLanguage(chrome_languages())  # by default Qt sends none at all
     hints = profile.clientHints() if hasattr(profile, "clientHints") else None  # Qt 6.8+

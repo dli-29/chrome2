@@ -50,6 +50,9 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - Privacy screen (`PrivacyScreen`), VPN/proxy panel (`VpnPanel`,
   applied at startup, changes restart the app), site settings + cookie manager (`CookieIndex`),
   Chrome identity for sites (`apply_browser_identity`).
+- `apply_browser_identity` keeps `QtWebEngine/x` in the user agent. Without it, lichess.org's Cloudflare check
+  (Turnstile 600010, an endless "Verify you are human") refused Chrome 2 in both engines. The owner tested this on
+  2026-12-17 through their proxy: only the token mattered, and Google sign-in still asks for the password with it.
 - VPN direct list (`vpn.bypass` in settings, sites that skip the proxy): Qt's application proxy has no exceptions, so
   with a list `main()` passes `--proxy-server`/`--proxy-bypass-list`. Qt WebEngine follows those only in
   system-configuration mode, which forgets the application proxy: every page then answers the proxy login itself

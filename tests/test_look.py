@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
 import os
 import plistlib
@@ -145,22 +146,26 @@ def rgb(color: str) -> str:
 
 
 def test_the_greeting_follows_the_hour_and_the_name(fg):
-    said = {hour: {fg.greeting("Robin", hour) for _ in range(80)} for hour in range(24)}
+    said = {hour: {fg.greeting("Robin", hour) for _ in range(400)} for hour in range(24)}
     assert "Good morning, Robin" in said[5] and said[5] == said[8] == said[11]
     assert "Good afternoon, Robin" in said[12] and said[12] == said[17]
     assert "Good evening, Robin" in said[18] and said[18] == said[21]
     assert "Working late, Robin?" in said[22] and said[22] == said[23] == said[0] == said[4]
     assert len({frozenset(texts) for texts in said.values()}) == 4  # morning, afternoon, evening, night
     assert all(len(texts) > 1 and all("Robin" in text for text in texts) for texts in said.values())
-    nameless = {fg.greeting("", hour) for hour in (2, 9, 14, 20) for _ in range(80)}
+    nameless = {fg.greeting("", hour) for hour in (2, 9, 14, 20) for _ in range(400)}
     assert {"Working late?", "Good morning"} <= nameless and not [text for text in nameless if "," in text]
+    # variety: many greetings for each part of the day, and never the same one twice in a row
+    assert all(len(texts) >= 10 for texts in said.values())
+    row = [fg.greeting("Robin", 9) for _ in range(200)]
+    assert all(a != b for a, b in zip(row, row[1:]))
 
 
 def test_the_new_tab_page_greets_for_the_local_hour(fg, window, monkeypatch):
     window.settings.set("user_name", "Robin")
     for hour, start in ((9, 5), (14, 12), (20, 18), (23, 22), (3, 22)):
         monkeypatch.setattr(fg.time, "localtime", lambda *_a, h=hour: time.struct_time((2026, 1, 1, h, 0, 0, 3, 1, -1)))
-        said = re.search(r"<h1>(.*?)</h1>", fg.newtab_html(window.settings)).group(1)
+        said = html.unescape(re.search(r"<h1>(.*?)</h1>", fg.newtab_html(window.settings)).group(1))
         assert said in {phrase.format(name=", Robin") for phrase in dict(fg.GREETINGS)[start]}, (hour, said)
 
 

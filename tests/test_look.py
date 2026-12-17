@@ -105,11 +105,15 @@ def test_the_logo_is_chromes(fg, qapp):
     # the pinwheel: red/yellow meet along the tangent at the top of the white ring (y = 120), running right to the rim;
     # left of the ring's top, red goes on down
     assert near(color(300, 125), "#fbbc04") and near(color(300, 115), "#ea4335") and near(color(180, 125), "#ea4335")
-    assert fg.icons().app_icon().availableSizes()  # the Dock / taskbar icon
     mono = fg.logo_image(480, svg=fg.LOGO_MONO_SVG)  # inside the window (tab icon, Settings, privacy screen): greys
     points = [mono.pixelColor(x, y) for x, y in ((240, 240), (240, 20), (420, 300), (60, 300))]
     assert all(max(c.red(), c.green(), c.blue()) - min(c.red(), c.green(), c.blue()) <= 10 for c in points)
     assert mono.pixelColor(240, 240).name() != mono.pixelColor(240, 20).name() != mono.pixelColor(420, 300).name()
+    # the Dock / taskbar icon and the installed app's icon are the grey logo too (the owner asked for it)
+    for image in (fg.icons().app_icon().pixmap(512).toImage(), QImage.fromData(fg._png(512))):
+        image = image.scaled(480, 480)
+        assert all(near(image.pixelColor(x, y).name(), mono.pixelColor(round(240 + (x - 240) / 0.84), round(240 + (y - 240) / 0.84)).name())
+                   for x, y in ((240, 240), (240, 60), (380, 290), (100, 290)))
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════
@@ -444,7 +448,7 @@ def test_install_app_makes_a_macos_app_bundle(fg, tmp_path, monkeypatch, qapp):
     chunks = _icns_chunks((contents / "Resources" / "icon.icns").read_bytes())
     assert set(chunks) == set(fg.ICNS_TYPES.values())
     big = QImage.fromData(chunks[b"ic10"], "PNG")
-    assert big.width() == 1024 and big.pixelColor(512, 512).name() == "#1a73e8"
+    assert big.width() == 1024 and big.pixelColor(512, 512).name() == "#f5f5f7"  # the grey logo
     assert big.pixelColor(20, 20).alpha() == 0  # the margin app icons have
     # again (an update): replaces the old bundle
     fg.make_app_bundle(bundle, sys.executable, str(script))

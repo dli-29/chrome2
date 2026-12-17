@@ -26,8 +26,9 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - Tabs: pinned tabs and split view; `window.current_tab()` = focused side, `window.visible_tabs()`.
 - The look is one look, black and grey (`P`, `QSS`): the owner asked for no colour, sleek, with round corners and
   motion. White is the accent (`P.ACCENT`), `P.FOCUS` the ring of the control with the keyboard; red and amber only
-  say that something is wrong. There are no colour themes and no theme picker: don't add colour back. `LOGO_SVG`
-  (Chrome's colours) is only the Dock icon; inside the window the logo is `LOGO_MONO_SVG`. A mark that lies on a web
+  say that something is wrong. There are no colour themes and no theme picker: don't add colour back. The logo is
+  `LOGO_MONO_SVG` everywhere, the Dock icon and the installed app's icon too (the owner asked, 2026-12-17);
+  `LOGO_SVG` (Chrome's colours) is only its source. A mark that lies on a web
   page (the frame of a tab that Claude controls, the split view's drop zone, the loading line) is a middle grey
   (`P.FOCUS`, `P.TEXT_3`): the accent's white does not show on a white page. With no hue, a state needs a second
   sign: a selected row is twice as light as a hovered one (`P.ACCENT_SOFT`), a white button with the keyboard has a

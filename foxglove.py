@@ -330,10 +330,10 @@ class IconFactory:
         return QIcon(target.as_posix())
 
     def app_icon(self) -> QIcon:
-        """The application's (Dock / taskbar) icon: the logo with the margin app icons have around them."""
+        """The application's (Dock / taskbar) icon: the grey logo with the margin app icons have around them."""
         result = QIcon()
         for size in (16, 32, 64, 128, 256, 512, 1024):
-            result.addPixmap(QPixmap.fromImage(logo_image(size, 0.08 if size >= 64 else 0.0)))
+            result.addPixmap(QPixmap.fromImage(logo_image(size, 0.08 if size >= 64 else 0.0, svg=LOGO_MONO_SVG)))
         return result
 
 
@@ -18849,7 +18849,7 @@ def _png(size: int) -> bytes:
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    logo_image(size, 0.08 if size >= 64 else 0.0).save(buffer, "PNG")
+    logo_image(size, 0.08 if size >= 64 else 0.0, svg=LOGO_MONO_SVG).save(buffer, "PNG")
     buffer.close()
     return bytes(data)
 

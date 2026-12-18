@@ -35,8 +35,10 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
   grey ring, a link in Claude's answers has a line under it (`AgentPanel._underline_links`: Qt's Markdown gives
   links only the palette's Link colour, which is the text's white).
 - New Tab page (`newtab_html`, `NEWTAB_HTML`): a greeting for the hour with the owner's name (`greeting`,
-  `GREETINGS`) and the version in the bottom left corner. No script, no shortcuts, no Google bar, no Customize
-  Chrome: the owner asked for them to go. The name is the setting `user_name` (Settings > Appearance); empty, it is
+  `GREETINGS`) and the version in the bottom left corner. No shortcuts, no Google bar, no Customize Chrome: the owner
+  asked for them to go. Behind them a canvas net of grey dots and lines drifts, follows the pointer and gives way to
+  a click (the owner asked, 2026-12-18). Its one inline script has a new nonce on each load and the page's policy
+  allows no network; it draws only white with alpha, batches lines by brightness, and stands still with Reduce Motion. The name is the setting `user_name` (Settings > Appearance); empty, it is
   the first name of the computer account (`account_first_name`). Never put the owner's name in the code.
   `Settings.__init__` deletes the `ntp_*` keys of earlier versions at start: they held addresses (shortcuts, sites
   taken off the page), and Clear Browsing Data no longer reaches them.

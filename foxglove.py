@@ -108,7 +108,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.16"
+APP_VERSION = "1.17"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -6778,10 +6778,11 @@ def account_first_name() -> str:
 
 
 def newtab_html(settings: Settings) -> str:
-    """foxglove://newtab: a greeting, and the version in the bottom left corner."""
+    """foxglove://newtab: a greeting, the version in the bottom left corner, and a net of grey dots and lines behind
+    them that drifts and follows the pointer (its one script: no network, nothing to click)."""
     name = settings.get("user_name") or account_first_name()
     values = {"GREETING": html.escape(greeting(name, time.localtime().tm_hour)), "APP": html.escape(APP_NAME),
-              "VERSION": html.escape(APP_VERSION), "BG": P.TOOLBAR, "TEXT_3": P.TEXT_3}
+              "VERSION": html.escape(APP_VERSION), "BG": P.TOOLBAR, "TEXT_3": P.TEXT_3, "NONCE": secrets.token_urlsafe(16)}
     return re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: values[m.group(1)], NEWTAB_HTML)
 
 
@@ -6928,7 +6929,7 @@ class InternalPages(QWebEngineUrlSchemeHandler):
 
 NEWTAB_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{NONCE}}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark">
 <title>New Tab</title>
 <style>
@@ -6938,17 +6939,119 @@ body { display: grid; place-items: center; overflow: hidden; background: {{BG}};
 body::before { content: ""; position: fixed; inset: 0; pointer-events: none; animation: bloom 1.8s var(--ease) both;
   background: radial-gradient(64vmax 40vmax at 50% 40%, rgba(255,255,255,.06), transparent 70%); }
 :root { --ease: cubic-bezier(.16,1,.3,1); }
-h1 { position: relative; margin: 0 32px 10vh; text-align: center; font-size: clamp(34px, 4.4vw, 58px); font-weight: 600;
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; animation: fade 2.4s .2s var(--ease) both;
+  -webkit-mask-image: radial-gradient(ellipse 40vmax 18vmax at 50% 42%, rgba(0,0,0,.2), #000 80%); }
+h1 { position: relative; z-index: 1; margin: 0 32px 10vh; text-align: center; font-size: clamp(34px, 4.4vw, 58px); font-weight: 600;
   line-height: 1.12; letter-spacing: -.035em; color: transparent; background: linear-gradient(180deg, #fff 25%, #85858d);
   -webkit-background-clip: text; background-clip: text; animation: rise 1s var(--ease) both; }
-footer { position: fixed; left: 18px; bottom: 14px; font-size: 11px; letter-spacing: .05em; color: {{TEXT_3}};
+footer { position: fixed; z-index: 1; left: 18px; bottom: 14px; font-size: 11px; letter-spacing: .05em; color: {{TEXT_3}};
   user-select: none; animation: rise 1.2s .3s var(--ease) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); filter: blur(8px); } }
 @keyframes bloom { from { opacity: 0; transform: scale(.9); } }
+@keyframes fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
-@media (forced-colors: active) { h1 { color: CanvasText; background: none; } }
+@media (forced-colors: active) { h1 { color: CanvasText; background: none; } canvas { display: none; } }
 </style></head>
-<body><h1>{{GREETING}}</h1><footer>{{APP}} {{VERSION}}</footer></body></html>"""
+<body><canvas id="net" aria-hidden="true"></canvas><h1>{{GREETING}}</h1><footer>{{APP}} {{VERSION}}</footer>
+<script nonce="{{NONCE}}">
+(() => {
+  // Grey dots that drift and join when close; the pointer draws them in and lights them, a click pushes them away.
+  // One canvas, a few strokes a frame (lines batched by brightness); the browser stops it in a hidden tab.
+  const canvas = document.getElementById("net"), g = canvas.getContext("2d");
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const LINK = 150, REACH = 210, TAU = Math.PI * 2, LEVELS = [.05, .09, .15, .23, .34];
+  let w = 0, h = 0, dots = [], px = -1e4, py = -1e4, lit = 0, pulses = [], last = 0, queued = false;
+  const dot = () => {
+    const a = Math.random() * TAU, speed = .06 + Math.random() * .14;
+    return { x: Math.random() * w, y: Math.random() * h, dx: Math.cos(a) * speed, dy: Math.sin(a) * speed, vx: 0, vy: 0,
+             hub: Math.random() < .12, glow: 0 };
+  };
+  const size = () => {
+    const ratio = Math.min(devicePixelRatio || 1, 2), ow = w || innerWidth, oh = h || innerHeight;
+    w = innerWidth; h = innerHeight;
+    canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio);
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    for (const d of dots) { d.x *= w / ow; d.y *= h / oh; }
+    const want = Math.max(28, Math.min(90, Math.round(w * h / 13000)));
+    while (dots.length < want) dots.push(dot());
+    dots.length = want;
+  };
+  const step = (dt) => {
+    const damp = Math.pow(.93, dt);
+    lit += ((px > -1e3 ? 1 : 0) - lit) * Math.min(1, .08 * dt);
+    for (const d of dots) {
+      const ex = px - d.x, ey = py - d.y, dist = Math.hypot(ex, ey) || 1;
+      if (dist < REACH) {
+        const near = 1 - dist / REACH, pull = dist < 46 ? -.05 : .018;  // drawn in, but not onto the pointer
+        d.vx += ex / dist * pull * near * dt; d.vy += ey / dist * pull * near * dt;
+      }
+      for (const p of pulses) {
+        const qx = d.x - p.x, qy = d.y - p.y, q = Math.hypot(qx, qy) || 1;
+        if (Math.abs(q - p.r) < 30) { const push = (1 - p.r / p.max) * .5 * dt; d.vx += qx / q * push; d.vy += qy / q * push; }
+      }
+      d.vx *= damp; d.vy *= damp;
+      d.x += (d.dx + d.vx) * dt; d.y += (d.dy + d.vy) * dt;
+      if (d.x < -20) d.x += w + 40; else if (d.x > w + 20) d.x -= w + 40;
+      if (d.y < -20) d.y += h + 40; else if (d.y > h + 20) d.y -= h + 40;
+    }
+    for (const p of pulses) p.r += 5 * dt;
+    pulses = pulses.filter((p) => p.r < p.max);
+  };
+  const draw = () => {
+    g.clearRect(0, 0, w, h);
+    for (const d of dots) {
+      const dist = Math.hypot(px - d.x, py - d.y);
+      d.glow = dist < REACH ? (1 - dist / REACH) * lit : 0;
+    }
+    const paths = LEVELS.map(() => new Path2D());
+    const add = (a, x1, y1, x2, y2) => {
+      let i = 0;
+      while (i < LEVELS.length - 1 && a > (LEVELS[i] + LEVELS[i + 1]) / 2) i++;
+      if (a > .025) { paths[i].moveTo(x1, y1); paths[i].lineTo(x2, y2); }
+    };
+    for (let i = 0; i < dots.length; i++) {
+      const a = dots[i];
+      for (let j = i + 1; j < dots.length; j++) {
+        const b = dots[j], ex = a.x - b.x, ey = a.y - b.y;
+        if (ex > LINK || ex < -LINK || ey > LINK || ey < -LINK) continue;
+        const dist = Math.hypot(ex, ey);
+        if (dist < LINK) add((1 - dist / LINK) * (.15 + .3 * Math.max(a.glow, b.glow)), a.x, a.y, b.x, b.y);
+      }
+      if (a.glow > .2) add(a.glow * .3, px, py, a.x, a.y);
+    }
+    g.lineWidth = 1;
+    paths.forEach((path, i) => { g.strokeStyle = `rgba(255,255,255,${LEVELS[i]})`; g.stroke(path); });
+    const dim = new Path2D(), bright = new Path2D();
+    for (const d of dots) {
+      const r = d.hub ? 2.3 : 1.3, path = d.glow > .35 ? bright : dim;
+      path.moveTo(d.x + r, d.y); path.arc(d.x, d.y, r, 0, TAU);
+    }
+    g.fillStyle = "rgba(255,255,255,.4)"; g.fill(dim);
+    g.fillStyle = "rgba(255,255,255,.75)"; g.fill(bright);
+    for (const p of pulses) {
+      g.strokeStyle = `rgba(255,255,255,${.16 * (1 - p.r / p.max)})`;
+      g.beginPath(); g.arc(p.x, p.y, p.r, 0, TAU); g.stroke();
+    }
+  };
+  const frame = (t) => {
+    queued = false;
+    const dt = last ? Math.min((t - last) / 16.67, 3) : 1;
+    last = t;
+    if (!still.matches) step(dt);
+    draw();
+    if (!still.matches) { queued = true; requestAnimationFrame(frame); }
+  };
+  const again = () => { if (!queued) { queued = true; requestAnimationFrame(frame); } };
+  addEventListener("pointermove", (e) => { px = e.clientX; py = e.clientY; if (still.matches) { lit = 1; again(); } });
+  document.documentElement.addEventListener("pointerleave", () => { px = py = -1e4; if (still.matches) { lit = 0; again(); } });
+  addEventListener("pointerdown", (e) => { if (!still.matches) pulses.push({ x: e.clientX, y: e.clientY, r: 0, max: 260 }); });
+  addEventListener("resize", () => { size(); again(); });
+  document.addEventListener("visibilitychange", () => { last = 0; });
+  still.addEventListener("change", () => { last = 0; again(); });
+  size();
+  again();
+})();
+</script></body></html>"""
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════

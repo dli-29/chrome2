@@ -108,7 +108,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.18"
+APP_VERSION = "1.19"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -6927,6 +6927,16 @@ class InternalPages(QWebEngineUrlSchemeHandler):
         job.reply(mime, buffer)
 
 
+SUGGESTIONS_DROP_MS = 280
+# The greeting goes down as far as the list reaches into the page, as if the list pushed it, but stays above the
+# version; (only on Chrome 2's own page: the address may already be a website's)
+MAKE_ROOM_JS = """(b => {
+  const h = location.protocol === "foxglove:" && document.querySelector("h1");
+  if (!h) return;
+  const room = innerHeight - 48 - h.offsetTop - h.offsetHeight;
+  document.documentElement.style.setProperty("--drop", Math.round(Math.max(0, Math.min(b, room))) + "px");
+})(%d)"""
+
 NEWTAB_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{NONCE}}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -6937,19 +6947,23 @@ html, body { height: 100%; margin: 0; }
 body { -webkit-user-select: none; user-select: none; cursor: default; display: grid; place-items: center; overflow: hidden; background: {{BG}}; -webkit-font-smoothing: antialiased;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif; }
 body::before { content: ""; position: fixed; inset: 0; pointer-events: none; animation: bloom 1.8s var(--ease) both;
+  translate: 0 var(--drop); transition: translate .45s var(--ease);
   background: radial-gradient(64vmax 40vmax at 50% 40%, rgba(255,255,255,.06), transparent 70%); }
-:root { --ease: cubic-bezier(.16,1,.3,1); }
+:root { --ease: cubic-bezier(.16,1,.3,1); --drop: 0px; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; animation: fade 2.4s .2s var(--ease) both;
-  -webkit-mask-image: radial-gradient(ellipse 40vmax 18vmax at 50% 42%, rgba(0,0,0,.2), #000 80%); }
+  -webkit-mask-image: radial-gradient(ellipse 40vmax 18vmax at 50% 46%, rgba(0,0,0,.2), #000 80%);
+  -webkit-mask-size: 100% 200%; -webkit-mask-repeat: no-repeat; -webkit-mask-position: 0 calc(var(--drop) - 50vh);
+  transition: -webkit-mask-position .45s var(--ease); }
 h1 { position: relative; z-index: 1; margin: 0 32px 10vh; text-align: center; font-size: clamp(34px, 4.4vw, 58px); font-weight: 600;
   line-height: 1.12; letter-spacing: -.035em; color: transparent; background: linear-gradient(180deg, #fff 25%, #85858d);
-  -webkit-background-clip: text; background-clip: text; animation: rise 1s var(--ease) both; }
+  -webkit-background-clip: text; background-clip: text; animation: rise 1s var(--ease) both;
+  translate: 0 var(--drop); transition: translate .45s var(--ease); }
 footer { position: fixed; z-index: 1; left: 18px; bottom: 14px; font-size: 11px; letter-spacing: .05em; color: {{TEXT_3}};
   user-select: none; animation: rise 1.2s .3s var(--ease) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); filter: blur(8px); } }
 @keyframes bloom { from { opacity: 0; transform: scale(.9); } }
 @keyframes fade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media (forced-colors: active) { h1 { color: CanvasText; background: none; } canvas { display: none; } }
 </style></head>
 <body><canvas id="net" aria-hidden="true"></canvas><h1>{{GREETING}}</h1><footer>{{APP}} {{VERSION}}</footer>
@@ -8254,6 +8268,18 @@ class UrlBar(QLineEdit):
     ICON_INSET = 3  # Qt puts its icons 4px from the ends; this moves them to the middle of the round ends
 
     def eventFilter(self, watched, event) -> bool:
+        if watched is self.suggestion_view:
+            kind = event.type()
+            if kind == QEvent.Type.Show:
+                self._drop_home = watched.pos()  # (Qt places the list before it shows it)
+                self._drop_in()
+            elif kind == QEvent.Type.Move and not self._dropping and not event.spontaneous():
+                self._drop_home = watched.pos()  # (a window system's late reports of our own moves are spontaneous)
+                if self._drop_lift:  # (Qt puts the list back in place on each key: it stays on its way down)
+                    self._place_drop()
+            if kind in (QEvent.Type.Show, QEvent.Type.Resize, QEvent.Type.Hide):
+                QTimer.singleShot(0, self._make_room)
+            return False
         if event.type() == QEvent.Type.Move and isinstance(watched, QToolButton) and watched.x() != watched.property("inset_x"):
             x = watched.x() + (self.ICON_INSET if watched.x() < self.width() // 2 else -self.ICON_INSET)
             watched.setProperty("inset_x", x)
@@ -8292,6 +8318,11 @@ class UrlBar(QLineEdit):
         popup.setMouseTracking(True)
         popup.setUniformItemSizes(True)
         popup.clicked.connect(self._on_suggestion_clicked)
+        self._drop: QVariantAnimation | None = None
+        self._drop_home: QPoint | None = None  # where Qt put the list: the end of its drop
+        self._dropping = False
+        self._drop_lift = 0
+        popup.installEventFilter(self)
         self.setCompleter(self.completer)
         self.textEdited.connect(self._update_suggestions)
         self.returnPressed.connect(self._on_return)
@@ -8326,6 +8357,46 @@ class UrlBar(QLineEdit):
             item.setData(kind, KIND_ROLE)
             item.setData(self.win.favicons.get(url), Qt.ItemDataRole.DecorationRole)
             self.model.appendRow(item)
+
+    def _drop_in(self) -> None:
+        """The suggestions drop down from the bar and fade in, as a panel does from its button."""
+        popup = self.suggestion_view
+        if self._drop is not None and not sip.isdeleted(self._drop):
+            self._drop.stop()
+        motion = self._drop = QVariantAnimation(self)
+        motion.setDuration(SUGGESTIONS_DROP_MS)
+        motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        motion.setStartValue(0.0)
+        motion.setEndValue(1.0)
+
+        def step(t) -> None:
+            popup.setWindowOpacity(float(t))
+            self._drop_lift = round(14 * (1 - float(t)))
+            self._place_drop()
+
+        motion.valueChanged.connect(step)
+        step(0.0)
+        motion.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    def _place_drop(self) -> None:
+        if self._drop_home is not None:
+            self._dropping = True
+            self.suggestion_view.move(self._drop_home - QPoint(0, self._drop_lift))
+            self._dropping = False
+
+    def _make_room(self) -> None:
+        """On the New Tab page the greeting moves down with the suggestions, into the space they leave free."""
+        popup = self.suggestion_view
+        if sip.isdeleted(self.win):
+            return
+        for tab in self.win.visible_tabs():
+            if not is_newtab(tab.url()):
+                continue
+            bottom = 0
+            if popup.isVisible() and self._drop_home is not None:
+                below = self._drop_home.y() + popup.height() - tab.view.mapToGlobal(QPoint(0, 0)).y()
+                bottom = max(0, round(below / max(tab.view.zoomFactor(), .25)))
+            tab.page.runJavaScript(MAKE_ROOM_JS % bottom)
 
     def hide_suggestions(self) -> None:
         if self.completer.popup().isVisible():

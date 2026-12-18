@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from PyQt6 import sip
+from PyQt6.QtTest import QTest
 from PyQt6.QtCore import QCoreApplication, QPoint, QRect, QStandardPaths, Qt, QUrl
 from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWebEngineCore import QWebEngineSettings
@@ -253,7 +254,8 @@ def test_new_tab_page_greets_and_shows_the_version(fg, window, ntp, monkeypatch)
                         ".join()") == "none,none"
     assert run_js(page, "document.execCommand('selectAll'), String(getSelection())") == ""
     # Reduce Motion: also the light behind the greeting, which a rule for * alone does not reach
-    assert "(prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }" in fg.NEWTAB_HTML
+    assert ("(prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; "
+            "transition: none !important; } }") in fg.NEWTAB_HTML
     # no name in Settings: the computer account's first name; none there: no name
     window.settings.set("user_name", "")
     monkeypatch.setattr(fg, "account_first_name", lambda: "Sam")
@@ -268,6 +270,36 @@ def test_new_tab_page_greets_and_shows_the_version(fg, window, ntp, monkeypatch)
     assert "<img src=x" in greeting_shown(window)
     spin(0.3)
     assert run_js(window.current_tab().page, "document.title + document.images.length") == "New Tab0"
+
+
+def test_the_greeting_moves_down_with_the_suggestions(fg, window, ntp):
+    """The suggestions drop down from the address bar, and on the New Tab page the greeting moves down with them, clear
+    of the list; it goes back when the list closes (the owner asked, 2026-12-18)."""
+    page = open_ntp(window)
+    window.show()
+    bar, popup = window.url_bar, window.url_bar.suggestion_view
+    spin(1.2)  # (the greeting rises into its place first)
+    top = run_js(page, "document.querySelector('h1').getBoundingClientRect().top")
+    bar.setFocus()
+    wait_until(bar.hasFocus, message="the address bar to take the keyboard")
+    QTest.keyClicks(bar, "abc")
+    wait_until(popup.isVisible, message="the suggestions")
+    home = bar._drop_home
+    assert home is not None and popup.y() < home.y()  # (it starts above its place, and faded on a Mac)
+    spin(fg.SUGGESTIONS_DROP_MS / 1000 + 0.2)
+    assert popup.y() == home.y() == bar._drop_home.y()
+    below = (home.y() + popup.height() - window.current_tab().view.mapToGlobal(QPoint(0, 0)).y())
+    assert below > 0
+    wait_until(lambda: abs(run_js(page, "document.querySelector('h1').getBoundingClientRect().top") - (top + below)) < 1,
+               message="the greeting to move down as far as the list reaches into the page")
+    assert run_js(page, "getComputedStyle(document.querySelector('h1')).transitionProperty") == "translate"
+    bar.hide_suggestions()
+    wait_until(lambda: abs(run_js(page, "document.querySelector('h1').getBoundingClientRect().top") - top) < 1,
+               message="the greeting to go back")
+    # a website's page is left as it is, also when it has an h1 of its own
+    page.runJavaScript("document.documentElement.style.removeProperty('--drop')")
+    assert run_js(page, fg.MAKE_ROOM_JS.replace("foxglove:", "https:") % 300 + ", document.documentElement.style"
+                        ".getPropertyValue('--drop')") == ""
 
 
 def test_forced_dark_mode_leaves_the_new_tab_page_as_drawn(fg, window, ntp, harness, server):

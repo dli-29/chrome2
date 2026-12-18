@@ -5,7 +5,7 @@ import json
 
 import pytest
 from PyQt6.QtCore import QPoint, QRect, Qt, QTimer, QUrl
-from PyQt6.QtGui import QColor, QFontMetrics, QImage, QPainter, QStandardItem, QStandardItemModel, QTextDocument
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QStandardItem, QStandardItemModel, QTextDocument
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QListWidget, QStyle, QStyleOptionViewItem, QVBoxLayout, QWidget
 
@@ -256,6 +256,33 @@ def test_a_suggestions_address_is_dimmer_than_its_title(fg, qapp):
         return max(row.pixelColor(x, y).lightness() for x in range(start, end) for y in range(row.height()))
     title, address = brightest(40, title_end), brightest(title_end + 24, 590)
     assert address > 100 and title > address + 30
+
+
+def test_a_suggestions_address_keeps_its_gap_from_the_title(fg, qapp):
+    """(On a Mac the list measured the title in its smaller font and drew it in the larger one: the address ran into
+    the title, "Review Your Gameshttps://taketaketake.com/".)"""
+    model, item = QStandardItemModel(), QStandardItem()
+    for role, value in ((fg.KIND_ROLE, "history"), (fg.TITLE_ROLE, "MMMMMMMM"), (fg.URL_ROLE, "https://mmmmmmmm.example/")):
+        item.setData(value, role)
+    model.appendRow(item)
+    image = QImage(700, 34, QImage.Format.Format_ARGB32)
+    image.fill(QColor(fg.P.PANEL))
+    small, large = QFont(qapp.font()), QFont(qapp.font())
+    small.setPointSize(8)
+    large.setPointSize(16)
+    option = QStyleOptionViewItem()
+    option.rect, option.fontMetrics = QRect(0, 0, 700, 34), QFontMetrics(small)
+    painter = QPainter(image)
+    painter.setFont(large)
+    fg.SuggestionDelegate(None, lambda: "Google").paint(painter, option, model.index(0, 0))
+    painter.end()
+    title_end = 40 + QFontMetrics(large).horizontalAdvance("MMMMMMMM")
+    gap = QFontMetrics(large).horizontalAdvance(" ")
+    background = QColor(fg.P.PANEL).lightness()
+    ink = [x for x in range(title_end + 1, title_end + gap - 1) for y in range(34)
+           if image.pixelColor(x, y).lightness() > background + 20]
+    assert not ink
+    assert max(image.pixelColor(x, y).lightness() for x in range(title_end + gap, 690) for y in range(34)) > background + 40
 
 
 def test_states_show_without_colour(fg, window, qapp):

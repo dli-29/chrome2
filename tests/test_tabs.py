@@ -254,6 +254,24 @@ def test_back_reload_and_navigation_act_on_the_focused_side(window):
     assert shows(a) == "one"
 
 
+def test_reload_and_back_put_the_address_back_in_the_address_bar(window, fg):
+    """(Words typed into the address bar by mistake stayed there after a reload.)"""
+    tab, = open_tabs(window, "first")
+    loaded(window, tab, page("second"))
+    window.show()
+    bar = window.url_bar
+    for act in (window.reload, window.act_back.trigger):
+        bar.setFocus()
+        wait_until(bar.hasFocus, message="the address bar to take the keyboard")
+        QTest.keyClicks(bar, "oops")
+        assert bar.isModified() and "oops" in bar.text()
+        act()
+        assert bar.text() == fg.display_url(tab.url()) and not bar.isModified()
+        assert not bar.completer.popup().isVisible()
+    wait_until(lambda: shows(tab) == "first", message="the tab to go back")
+    assert bar.text() == fg.display_url(tab.url())
+
+
 def test_dragging_a_tab_onto_the_page_opens_a_split_view(window, fg):
     """(Like cmux: drag a tab down onto a half of the page; an outline glides to show where it will open.)"""
     window.resize(1200, 800)

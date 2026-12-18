@@ -136,7 +136,7 @@ jobs:
           CHROME2_ENGINE_BASE_URL="file://$GITHUB_WORKSPACE/dist" /bin/bash -c "$(cat dist/install-engine.sh)" 2>&1 | tee "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "Engine $VERSION:" "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "chrome2-webgpu-env/bin/python3 ~/Desktop/temp/foxglove.py" "$RUNNER_TEMP/logs/install-webgpu.log"
-          if grep -q -- "--install-app" "$RUNNER_TEMP/logs/install-webgpu.log"; then exit 1; fi
+          grep -q -- "chrome2-webgpu-env/bin/python3 ~/Desktop/temp/foxglove.py --install-app" "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "H.264: supported" "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "AAC: supported" "$RUNNER_TEMP/logs/install-webgpu.log"
           test -d "$WEBGPU_HOME/$VERSION"

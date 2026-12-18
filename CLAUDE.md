@@ -37,7 +37,9 @@ or Xcode on their machine. They are new to GitHub and the terminal: give exact, 
 - New Tab page (`newtab_html`, `NEWTAB_HTML`): a greeting for the hour with the owner's name (`greeting`,
   `GREETINGS`) and the version in the bottom left corner. No shortcuts, no Google bar, no Customize Chrome: the owner
   asked for them to go. Behind them a canvas net of grey dots and lines drifts, follows the pointer and gives way to
-  a click (the owner asked, 2026-12-18). Its one inline script has a new nonce on each load and the page's policy
+  a click (the owner asked, 2026-12-18). It moves by itself too: each dot wanders, and about one dot in eight is a
+  larger hub whose pull (with a sideways part, so the small dots circle it) rises and falls, so groups form and
+  break up. No text on the page can be selected (`user-select: none` on the body). Its one inline script has a new nonce on each load and the page's policy
   allows no network; it draws only white with alpha, batches lines by brightness, and stands still with Reduce Motion. The name is the setting `user_name` (Settings > Appearance); empty, it is
   the first name of the computer account (`account_first_name`). Never put the owner's name in the code.
   `Settings.__init__` deletes the `ntp_*` keys of earlier versions at start: they held addresses (shortcuts, sites

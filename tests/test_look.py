@@ -149,6 +149,41 @@ def rgb(color: str) -> str:
     return f"rgb({c.red()}, {c.green()}, {c.blue()})"
 
 
+NET_LIGHT = """(([x, y, side]) => { const c = document.getElementById('net'), r = c.width / innerWidth;
+  const d = c.getContext('2d').getImageData(Math.round((x - side / 2) * r), Math.round((y - side / 2) * r),
+                                            Math.round(side * r), Math.round(side * r)).data;
+  let sum = 0; for (let i = 3; i < d.length; i += 4) sum += d[i]; return sum; })"""
+
+
+def test_the_new_tab_net_moves_and_follows_the_pointer(fg, window, ntp):
+    """(The owner asked for a light net of dots and lines behind the greeting that moves and follows the pointer.)"""
+    page = open_ntp(window)
+    window.show()
+    spin(0.6)
+    assert run_js(page, "document.getElementById('net').width >= innerWidth && innerWidth > 1000")
+    whole = f"{NET_LIGHT}([innerWidth / 2, innerHeight / 2, Math.min(innerWidth, innerHeight)])"
+    first = run_js(page, whole)
+    spin(0.5)
+    assert first > 0 and run_js(page, whole) != first  # drawn, and drifting
+    corner = f"{NET_LIGHT}([220, 220, 260])"
+    def light() -> int:  # over a few frames: the dots drift in and out of the square
+        total = 0
+        for _ in range(4):
+            spin(0.1)
+            total += run_js(page, corner)
+        return total
+    before = light()
+    run_js(page, "dispatchEvent(new PointerEvent('pointermove', {clientX: 220, clientY: 220})); 1")
+    spin(1.2)
+    after = light()
+    assert after > before * 1.3  # drawn in and lit round the pointer
+    # the one script: its nonce in the page's policy, and no way out to the network
+    policy = run_js(page, "document.querySelector('meta[http-equiv]').content")
+    nonce = run_js(page, "document.querySelector('script').nonce")
+    assert len(nonce) >= 16 and f"script-src 'nonce-{nonce}'" in policy and "connect-src" not in policy
+    assert "default-src 'none'" in policy and fg.newtab_html(window.settings) != fg.newtab_html(window.settings)
+
+
 def test_the_greeting_follows_the_hour_and_the_name(fg):
     said = {hour: {fg.greeting("Robin", hour) for _ in range(400)} for hour in range(24)}
     assert "Good morning, Robin" in said[5] and said[5] == said[8] == said[11]
@@ -211,8 +246,8 @@ def test_new_tab_page_greets_and_shows_the_version(fg, window, ntp, monkeypatch)
                           "(document.querySelector('h1').getBoundingClientRect())")
     assert middle[0] == pytest.approx(0.5, abs=0.02) and 0.3 < middle[1] < 0.55
     assert style(page, "body", "backgroundColor") == rgb(fg.P.TOOLBAR)  # the colour of the tab before the page paints
-    assert run_js(page, "document.body.children.length") == 2
-    assert run_js(page, "document.querySelectorAll('a, button, input, img, svg, script').length") == 0
+    assert run_js(page, "[...document.body.children].map(e => e.tagName).join()") == "CANVAS,H1,FOOTER,SCRIPT"
+    assert run_js(page, "document.querySelectorAll('a, button, input, img, svg').length") == 0
     # Reduce Motion: also the light behind the greeting, which a rule for * alone does not reach
     assert "(prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }" in fg.NEWTAB_HTML
     # no name in Settings: the computer account's first name; none there: no name

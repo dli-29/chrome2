@@ -108,7 +108,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.14"
+APP_VERSION = "1.16"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -8107,8 +8107,8 @@ class SuggestionDelegate(QStyledItemDelegate):
         url = index.data(URL_ROLE) or ""
         x = rect.left() + 38
         available = rect.right() - x - 10
-        metrics = option.fontMetrics
-        if kind == "search":
+        metrics = painter.fontMetrics()  # (on a Mac option.fontMetrics has the smaller list font: the address ran into
+        if kind == "search":             # the title, "Gameshttps://")
             first, second = title, f" — Search with {self.engine_name()}"
             second_color = P.TEXT_3
         else:
@@ -17300,10 +17300,16 @@ class BrowserWindow(QMainWindow):
         self.url_bar.set_url_text(display_url(url))
         tab.view.setFocus()
 
+    NAVIGATIONS = (QWebEnginePage.WebAction.Back, QWebEnginePage.WebAction.Forward, QWebEnginePage.WebAction.Reload,
+                   QWebEnginePage.WebAction.ReloadAndBypassCache)
+
     def _page_action(self, action: QWebEnginePage.WebAction) -> None:
         tab = self.current_tab()
         if tab is not None:
             tab.ensure_loaded()
+            if action in self.NAVIGATIONS:  # words typed into the address bar go: it shows the page's address again
+                self.url_bar.hide_suggestions()
+                self.url_bar.set_url_text(display_url(tab.url()))
             tab.page.triggerAction(action)
 
     def reload(self) -> None:

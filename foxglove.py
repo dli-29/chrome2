@@ -108,7 +108,7 @@ except ImportError as exc:  # shown instead of a traceback when the packages are
 
 APP_NAME = "Chrome 2"          # the name people see: windows, menus, dialogs, the Dock
 DATA_NAME = "Foxglove"         # what things are stored under (data folder, extension IDs): never changes
-APP_VERSION = "1.17"
+APP_VERSION = "1.18"
 IS_MAC = sys.platform == "darwin"
 FULLSCREEN_EXIT_MS = 1200 if IS_MAC else 0
 HAS_EXTENSIONS = hasattr(QWebEngineProfile, "extensionManager")  # Qt WebEngine 6.10+
@@ -6934,7 +6934,7 @@ NEWTAB_HTML = """<!doctype html>
 <title>New Tab</title>
 <style>
 html, body { height: 100%; margin: 0; }
-body { display: grid; place-items: center; overflow: hidden; background: {{BG}}; -webkit-font-smoothing: antialiased;
+body { -webkit-user-select: none; user-select: none; cursor: default; display: grid; place-items: center; overflow: hidden; background: {{BG}}; -webkit-font-smoothing: antialiased;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif; }
 body::before { content: ""; position: fixed; inset: 0; pointer-events: none; animation: bloom 1.8s var(--ease) both;
   background: radial-gradient(64vmax 40vmax at 50% 40%, rgba(255,255,255,.06), transparent 70%); }
@@ -6955,16 +6955,18 @@ footer { position: fixed; z-index: 1; left: 18px; bottom: 14px; font-size: 11px;
 <body><canvas id="net" aria-hidden="true"></canvas><h1>{{GREETING}}</h1><footer>{{APP}} {{VERSION}}</footer>
 <script nonce="{{NONCE}}">
 (() => {
-  // Grey dots that drift and join when close; the pointer draws them in and lights them, a click pushes them away.
+  // Grey dots that wander and join when close; the larger ones pull the small ones round them like planets. The pointer
+  // draws them in and lights them, a click pushes them away.
   // One canvas, a few strokes a frame (lines batched by brightness); the browser stops it in a hidden tab.
   const canvas = document.getElementById("net"), g = canvas.getContext("2d");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  const LINK = 150, REACH = 210, TAU = Math.PI * 2, LEVELS = [.05, .09, .15, .23, .34];
-  let w = 0, h = 0, dots = [], px = -1e4, py = -1e4, lit = 0, pulses = [], last = 0, queued = false;
+  const LINK = 150, REACH = 210, PULL = 190, TAU = Math.PI * 2, LEVELS = [.05, .09, .15, .23, .34];
+  let w = 0, h = 0, dots = [], px = -1e4, py = -1e4, lit = 0, pulses = [], last = 0, clock = 0, queued = false;
   const dot = () => {
-    const a = Math.random() * TAU, speed = .06 + Math.random() * .14;
-    return { x: Math.random() * w, y: Math.random() * h, dx: Math.cos(a) * speed, dy: Math.sin(a) * speed, vx: 0, vy: 0,
-             hub: Math.random() < .12, glow: 0 };
+    const hub = Math.random() < .12;
+    return { x: Math.random() * w, y: Math.random() * h, a: Math.random() * TAU, turn: 0, vx: 0, vy: 0,
+             speed: (hub ? .1 : .14) + Math.random() * .18, hub, spin: Math.random() < .5 ? 1 : -1,
+             phase: Math.random() * TAU, glow: 0 };
   };
   const size = () => {
     const ratio = Math.min(devicePixelRatio || 1, 2), ow = w || innerWidth, oh = h || innerHeight;
@@ -6977,9 +6979,24 @@ footer { position: fixed; z-index: 1; left: 18px; bottom: 14px; font-size: 11px;
     dots.length = want;
   };
   const step = (dt) => {
-    const damp = Math.pow(.93, dt);
+    const damp = Math.pow(.95, dt), hubs = dots.filter((d) => d.hub);
+    clock += dt;
     lit += ((px > -1e3 ? 1 : 0) - lit) * Math.min(1, .08 * dt);
     for (const d of dots) {
+      d.turn = Math.max(-.012, Math.min(.012, d.turn + (Math.random() - .5) * .003 * dt));  // a slow, wandering course
+      d.a += d.turn * dt;
+      if (!d.hub) {
+        for (const c of hubs) {  // gravity with a sideways part: the small dots circle the large ones, and each large
+                                 // one gathers them and lets them go again (its pull rises and falls, about 25 s)
+          const ex = c.x - d.x, ey = c.y - d.y;
+          if (ex > PULL || ex < -PULL || ey > PULL || ey < -PULL) continue;
+          const dist = Math.hypot(ex, ey) || 1;
+          if (dist >= PULL) continue;
+          const near = 1 - dist / PULL, swirl = .022 * near * c.spin;
+          const fall = dist < 30 ? -.04 : (.004 + .009 * Math.sin(clock * .004 + c.phase)) * near;
+          d.vx += (ex * fall - ey * swirl) / dist * dt; d.vy += (ey * fall + ex * swirl) / dist * dt;
+        }
+      }
       const ex = px - d.x, ey = py - d.y, dist = Math.hypot(ex, ey) || 1;
       if (dist < REACH) {
         const near = 1 - dist / REACH, pull = dist < 46 ? -.05 : .018;  // drawn in, but not onto the pointer
@@ -6990,7 +7007,9 @@ footer { position: fixed; z-index: 1; left: 18px; bottom: 14px; font-size: 11px;
         if (Math.abs(q - p.r) < 30) { const push = (1 - p.r / p.max) * .5 * dt; d.vx += qx / q * push; d.vy += qy / q * push; }
       }
       d.vx *= damp; d.vy *= damp;
-      d.x += (d.dx + d.vx) * dt; d.y += (d.dy + d.vy) * dt;
+      const fast = Math.hypot(d.vx, d.vy);
+      if (fast > 2.5) { d.vx *= 2.5 / fast; d.vy *= 2.5 / fast; }
+      d.x += (Math.cos(d.a) * d.speed + d.vx) * dt; d.y += (Math.sin(d.a) * d.speed + d.vy) * dt;
       if (d.x < -20) d.x += w + 40; else if (d.x > w + 20) d.x -= w + 40;
       if (d.y < -20) d.y += h + 40; else if (d.y > h + 20) d.y -= h + 40;
     }
@@ -7023,7 +7042,7 @@ footer { position: fixed; z-index: 1; left: 18px; bottom: 14px; font-size: 11px;
     paths.forEach((path, i) => { g.strokeStyle = `rgba(255,255,255,${LEVELS[i]})`; g.stroke(path); });
     const dim = new Path2D(), bright = new Path2D();
     for (const d of dots) {
-      const r = d.hub ? 2.3 : 1.3, path = d.glow > .35 ? bright : dim;
+      const r = d.hub ? 2.3 + .5 * Math.sin(clock * .03 + d.phase) : 1.3, path = d.glow > .35 ? bright : dim;
       path.moveTo(d.x + r, d.y); path.arc(d.x, d.y, r, 0, TAU);
     }
     g.fillStyle = "rgba(255,255,255,.4)"; g.fill(dim);

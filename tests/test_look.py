@@ -248,6 +248,10 @@ def test_new_tab_page_greets_and_shows_the_version(fg, window, ntp, monkeypatch)
     assert style(page, "body", "backgroundColor") == rgb(fg.P.TOOLBAR)  # the colour of the tab before the page paints
     assert run_js(page, "[...document.body.children].map(e => e.tagName).join()") == "CANVAS,H1,FOOTER,SCRIPT"
     assert run_js(page, "document.querySelectorAll('a, button, input, img, svg').length") == 0
+    # no text on the page takes a selection (the owner asked, 2026-12-18): select all gives nothing
+    assert run_js(page, "[...document.querySelectorAll('h1, footer')].map(e => getComputedStyle(e).userSelect)"
+                        ".join()") == "none,none"
+    assert run_js(page, "document.execCommand('selectAll'), String(getSelection())") == ""
     # Reduce Motion: also the light behind the greeting, which a rule for * alone does not reach
     assert "(prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }" in fg.NEWTAB_HTML
     # no name in Settings: the computer account's first name; none there: no name

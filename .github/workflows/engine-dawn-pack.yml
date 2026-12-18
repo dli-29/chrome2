@@ -280,7 +280,12 @@ jobs:
           gh release edit "$TAG" --notes-file release-notes.md
           [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true ]
           for file in "$name" "$name.sha256" install-engine.sh chrome2-engine-manifest.json; do
-            curl -fsSL --retry 5 --retry-all-errors "$url/$file" | cmp - "$file"
+            # the download URL can serve the old file for a few minutes after an upload (manifest, 2026-12-18)
+            for try in 1 2 3 4 5 6 7 8 9 10; do
+              curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/check" "$url/$file" && cmp -s "$RUNNER_TEMP/check" "$file" && break
+              sleep 30
+            done
+            cmp "$RUNNER_TEMP/check" "$file"
           done
           {
             echo "Published the engine $VERSION as the prerelease $TAG. Install:"

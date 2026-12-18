@@ -124,16 +124,21 @@ and anonymous downloads.
 Qt WebEngine has no WebGPU: every version builds Chromium with `use_dawn=false`, so `navigator.gpu` is there but
 `requestAdapter()` gives null, and no switch can change that (the Dawn code is not in the binary). Sites that need
 WebGPU (the chess site Take Take Take) show "your browser can't use the graphics card". The experiment builds
-QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS runners and swaps only
+QtWebEngineCore from the 6.11.3 source (security patches up to Chromium 155) with `use_dawn=true` on GitHub's free macOS runners and swaps only
 `QtWebEngineCore.framework` into the published 6.11.2 engine.
 - `engine-dawn.yml` chains six jobs of `engine-dawn-stage.yml` (a job ends after 6 hours; the build needs more).
   Each job unpacks the newest `dawn-state-<KEY>-*` artifact to `/Users/runner/work/dawn`, runs `ci/dawn/stage.sh`
   and packs the folder again. Ninja goes on only if paths and mtimes are equal, so: the same Xcode (26.3), the same
-  Python (3.13.17), `tar --format pax`. Change `KEY` in the stage workflow to start from nothing.
+  Python (3.13.17), `tar --format pax`. Each job gives Xcode's headers one fixed mtime: runner images install Xcode at
+  different times, and clang refuses a precompiled header whose headers' mtimes changed (2026-12-17, two images). Change `KEY` in the stage workflow to start from nothing; it also names the built
+  `dawn-engine-core-<KEY>-*` artifact, and `CORE` in the pack workflow must match it (a push to the pack workflow
+  packs at once: with an old prefix it would publish the old build under the new `VERSION`).
+- The source (`SRC_VERSION` in `stage.sh`) can be newer than the Qt it builds against (`VERSION`, 6.11.2): the
+  library takes its version from the installed Qt, so it stays 6.11.2 and fits the engine's other frameworks.
 - The Qt that it builds against is the published engine's own: Homebrew's 6.11.2 bottles by digest
   (`relocate_qt.py`) and the engine bundle's `lib/`. Homebrew itself is at a later Qt now.
 - `ci/dawn/patches` (all `-p1` from the qtwebengine root): `use_dawn=true` on macOS; Dawn without Skia Graphite
-  (Qt keeps `skia_use_dawn=false`); the order of two entries in Dawn's toggle table. `apply_patches.sh` runs in
+  (Qt keeps `skia_use_dawn=false`). 6.11.3 has the fix of Dawn's toggle table order itself. `apply_patches.sh` runs in
   every job: a new patch recompiles only what it touches. A push during a build waits for the run to end. A
   cancelled job saves nothing (the state is packed at a job's end, up to 5 hours of compiling): cancel only in a
   job's first minutes. A job that gets no runner ("was not acquired by Runner") ends the chain: re-run the failed
@@ -155,7 +160,7 @@ QtWebEngineCore 6.11.2 from source with `use_dawn=true` on GitHub's free macOS r
   the test passed. A version is published once: a new build needs a new `VERSION` in the workflow. The owner
   starts Chrome 2 on it with `~/chrome2-webgpu-env/bin/python3 ~/Claude/Projects/Foxglove/foxglove.py`; `~/chrome2-env` stays
   the normal engine.
-- The workflows run only on pushes to the experiment branch. Nothing of this may go under `tools/**` or into
+- The workflows run only on pushes to the experiment branch (`claude/gallant-rubin-41cga4`). Nothing of this may go under `tools/**` or into
   `engine.yml`: a push there on the default branch builds and publishes `engine-arm64` from today's Homebrew.
 - Qt calls WebGPU unsupported, and this Chromium pin lacks later Dawn security fixes: a result must be a separate
   opt-in release, never `engine-arm64`.

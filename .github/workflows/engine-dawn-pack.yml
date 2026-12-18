@@ -3,7 +3,7 @@ name: WebGPU engine, pack and test (experiment)
 on:
   workflow_call:
   push:
-    branches: [claude/jolly-johnson-xkwgmc]
+    branches: [claude/gallant-rubin-41cga4]
     paths:
       - ".github/workflows/engine-dawn-pack.yml"
       - "ci/dawn/repack.py"
@@ -14,7 +14,8 @@ permissions:
   actions: read
 
 env:
-  VERSION: 6.11.2-webgpu1
+  VERSION: 6.11.3-webgpu1
+  CORE: dawn-engine-core-k2-
   BASE_TAG: engine-qt6.11.2-arm64
   TAG: engine-webgpu-arm64
 
@@ -43,7 +44,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          filter='[.[].artifacts[] | select(.expired | not) | select(.name | startswith("dawn-engine-core-")) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | if . then "run_id=\(.workflow_run.id)\nname=\(.name)\nsha=\(.workflow_run.head_sha)" else empty end'
+          filter='[.[].artifacts[] | select(.expired | not) | select(.name | startswith(env.CORE)) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | if . then "run_id=\(.workflow_run.id)\nname=\(.name)\nsha=\(.workflow_run.head_sha)" else empty end'
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" | jq -r "$filter" | tee -a "$GITHUB_OUTPUT"
           if ! grep -q '^name=' "$GITHUB_OUTPUT"; then
             echo "::warning::no built QtWebEngineCore yet: nothing was packed or tested"
@@ -135,7 +136,7 @@ jobs:
           CHROME2_ENGINE_BASE_URL="file://$GITHUB_WORKSPACE/dist" /bin/bash -c "$(cat dist/install-engine.sh)" 2>&1 | tee "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "Engine $VERSION:" "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "chrome2-webgpu-env/bin/python3 ~/Desktop/temp/foxglove.py" "$RUNNER_TEMP/logs/install-webgpu.log"
-          if grep -q -- "--install-app" "$RUNNER_TEMP/logs/install-webgpu.log"; then exit 1; fi
+          grep -q -- "chrome2-webgpu-env/bin/python3 ~/Desktop/temp/foxglove.py --install-app" "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "H.264: supported" "$RUNNER_TEMP/logs/install-webgpu.log"
           grep -q "AAC: supported" "$RUNNER_TEMP/logs/install-webgpu.log"
           test -d "$WEBGPU_HOME/$VERSION"
@@ -276,9 +277,15 @@ jobs:
           fi
           gh release upload "$TAG" "$name" "$name.sha256" install-engine.sh --clobber
           gh release upload "$TAG" chrome2-engine-manifest.json --clobber
+          gh release edit "$TAG" --notes-file release-notes.md
           [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = true ]
           for file in "$name" "$name.sha256" install-engine.sh chrome2-engine-manifest.json; do
-            curl -fsSL --retry 5 --retry-all-errors "$url/$file" | cmp - "$file"
+            # the download URL can serve the old file for a few minutes after an upload (manifest, 2026-12-18)
+            for try in 1 2 3 4 5 6 7 8 9 10; do
+              curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/check" "$url/$file" && cmp -s "$RUNNER_TEMP/check" "$file" && break
+              sleep 30
+            done
+            cmp "$RUNNER_TEMP/check" "$file"
           done
           {
             echo "Published the engine $VERSION as the prerelease $TAG. Install:"

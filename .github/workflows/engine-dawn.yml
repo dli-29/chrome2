@@ -2,7 +2,7 @@ name: Engine with WebGPU (experiment)
 
 on:
   push:
-    branches: [claude/jolly-johnson-xkwgmc]
+    branches: [claude/gallant-rubin-41cga4]
     paths:
       - ".github/workflows/engine-dawn.yml"
       - ".github/workflows/engine-dawn-stage.yml"

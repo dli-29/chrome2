@@ -1,8 +1,8 @@
 #!/bin/bash
-# stage.sh   (one job of the staged build of QtWebEngineCore 6.11.2 with WebGPU: use_dawn=true)
+# stage.sh   (one job of the staged build of QtWebEngineCore with WebGPU: use_dawn=true)
 # Everything lives in $ROOT (a fixed path outside the checkout: ninja rebuilds all if a path or an mtime changes).
 # The workflow unpacks the newest saved $ROOT before this script and packs it after. Each run:
-#   1. first run only: source, the Qt 6.11.2 of the published engine (Homebrew's bottles by digest), a venv
+#   1. first run only: the $SRC_VERSION source, the Qt $VERSION of the published engine (Homebrew's bottles by digest), a venv
 #   2. patches (ci/dawn/patches), configure (first run), the outer targets that the inner ninja needs
 #   3. the risky objects first (Dawn's Metal backend, the GPU service, Blink's WebGPU), then the whole library
 #   4. when no step is left (at the start of a job, or in a job with 150 minutes to spare): link, install to
@@ -17,6 +17,7 @@ ROOT=${ROOT:-/Users/runner/work/dawn}
 SRC=$ROOT/src; BUILD=$ROOT/build; QT=$ROOT/sdk; OUT=$ROOT/out; LOGS=$ROOT/logs
 ENGINE=$ROOT/engine/chrome2-engine; INNER=$BUILD/src/core/Release/arm64
 VERSION=6.11.2
+SRC_VERSION=6.11.3
 TARGETS="QtWebEngineCore convert_dict"
 RISKY='^obj/(third_party/dawn/src/dawn/(native|platform)|gpu/command_buffer/service|gpu/ipc/service|third_party/blink/renderer/modules/webgpu)/.*\.o$'
 mkdir -p "$ROOT" "$LOGS"
@@ -76,8 +77,8 @@ df -h / | tail -1
 if [ ! -e "$ROOT/.fetched" ]; then
   group "Source"
   mkdir -p "$ROOT/dl" "$SRC"
-  fetch "https://download.qt.io/official_releases/qt/6.11/$VERSION/submodules/qtwebengine-everywhere-src-$VERSION.tar.xz" \
-    "$ROOT/dl/src.tar.xz" 6101c1aa00ff933d1b65ee5d167f76e8d71b9ac5b378b0111277723ebda7c163
+  fetch "https://download.qt.io/official_releases/qt/6.11/$SRC_VERSION/submodules/qtwebengine-everywhere-src-$SRC_VERSION.tar.xz" \
+    "$ROOT/dl/src.tar.xz" 4f4701b4976d90571e67557f2c12cbfee8c64ecc8295430236921cae2f9f43ca
   tar -xJf "$ROOT/dl/src.tar.xz" -C "$SRC" --strip-components=1
   if grep -q kWebGPUService "$SRC/src/core/web_engine_context.cpp"; then
     echo "::error::this source turns the WebGPU service off at run time"; exit 1
@@ -157,6 +158,12 @@ diff "$here/features.txt" "$LOGS/features.txt"
 "$NINJA" -C "$INNER" build.ninja
 echo "::endgroup::"
 
+if [ ! -e "$ROOT/.sdk-mtimes" ]; then
+  n=$(find "$BUILD" -name '*.gch' | wc -l | tr -d ' ')
+  echo "Xcode's headers have one fixed mtime from now on: $n precompiled headers of the old mtimes go, and what uses them"
+  find "$BUILD" -name '*.gch' -delete
+  rm -f "$ROOT/REMAINING"; touch "$ROOT/.sdk-mtimes"
+fi
 left=$(remaining $TARGETS)
 echo "ninja steps left: $left (the job before left: $(cat "$ROOT/REMAINING" 2>/dev/null || echo none))"
 if [ -e "$ROOT/REMAINING" ] && [ "$(cat "$ROOT/PATCHES" 2>/dev/null)" = "$patches" ] \
